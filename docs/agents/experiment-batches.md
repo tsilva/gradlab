@@ -64,10 +64,38 @@ Shared members require the same exact runtime image, a compatible read-only
 ROM mount, a local one-GPU fleet, and one brokered worker session per Attempt.
 Each intent can set `checkpoint_eval_backend` to `none` (the default) or
 `training-container`. Shared allocations do not yet support Checkpoint
-Monitoring calibration, Modal evaluation or distillation input mounts.
+Monitoring, Modal evaluation or distillation input mounts.
 CPU affinity is partitioned. RAM, VRAM and scratch reservations gate startup
 and leave headroom on the shared device and task. Use a resource profile
 measured for the workload, including Checkpoint and evaluation drain.
+
+Start with two independent Runs when the time to finish both is the priority.
+On the measured Mario PPO workload, two simultaneous Runs delivered 34% more
+aggregate transitions per second and finished about 26% sooner than two
+sequential Runs. Each individual Run took about 49% longer.
+
+1. Use a clean, pushed checkout and verify its immutable training image.
+   Run `gradlab experiment operator-preflight` for each intent with its actual
+   recipe, fleet, overrides, and evaluation mode.
+2. Set `repo_root` and `queue_root` to absolute paths, `source_sha` to the
+   full revision, `target` to the configured fleet, and `deadline` to a
+   future UNIX timestamp in seconds. Choose a unique `batch_id` and, if the
+   batch must wait for another Run, set `after_run` to its ID.
+3. Give each entry in `intents` a unique `key`, a repository-relative
+   `recipe` path, an integer `seed`, a `description`, and
+   `max_duration_seconds` (at most 21,600). Use `overrides` for the
+   intent's list of `key=value` strings. Set each intent's evaluation mode
+   explicitly and keep it consistent with the experiment's evaluation plan.
+4. Enqueue with `python -m gradlab.experiment_batch enqueue --file BATCH.json`
+   and inspect the returned job ID with `gradlab jobs show JOB_ID`. If the
+   batch uses a nondefault queue directory, pass
+   `gradlab jobs --queue-dir QUEUE_ROOT show JOB_ID`.
+
+The batch worker uses the operator's approved experiment executor. For an
+external executor, supply its nonsecret command prefix as a JSON argv array
+in `GRADLAB_EXPERIMENT_COMMAND` before starting the worker. Use an absolute
+executable as the first entry. The worker appends the `experiment` subcommand
+and its arguments. Keep access credentials out of the batch and the argv.
 
 The queue records each staged Run ID before submitting one dstack task. Use
 `gradlab experiment cancel --run RUN_ID` for one Attempt. An individual Run

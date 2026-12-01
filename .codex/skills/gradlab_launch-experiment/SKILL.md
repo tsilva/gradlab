@@ -35,9 +35,15 @@ submission and verify container GPU assignment and actual learner CUDA use on
 the first Run before admitting the rest of a campaign. Explicit CPU-only
 workers follow their recorded CPU contract.
 
-Keep one `gradlab experiment follow --run <id>` process per Run; resume its
-session with empty polls. For manual evaluation, freeze the selection and admit
-once through the player or `ManualEvaluationQueue`, following the reference.
+For explicitly requested parallel training on a local GPU, follow the
+[shared batch workflow](../../../docs/agents/experiment-batches.md#shared-local-gpu-allocation).
+Preflight every intent and keep its agreed evaluation mode. The shared batch
+worker observes member Runs through serialized status calls.
+
+For an individual launch, keep one `gradlab experiment follow --run <id>`
+process and resume its session with empty polls. For manual evaluation, freeze
+the selection and admit once through the player or `ManualEvaluationQueue`,
+following the reference.
 Training's writer lease defers projection, not dispatch or verification.
 
 ## Recover
