@@ -267,7 +267,7 @@ def main():
     if sys.argv[1:] == ["--worker-child"]:
         worker_child()
         return
-    from training_vault_admin import Admin, CLI, INSTANCE, PROJECT
+    from training_vault_admin import Admin, CLI, INSTANCE, NATIVE_CLI_VERSION, PROJECT
     from gradlab import r2_signing_gateway as gateway
 
     gateway.HTTPSConnection = FakeUpstream
@@ -372,7 +372,7 @@ def main():
             "/api/2.0/mlflow-artifacts/artifacts/2/proof/artifacts/gradlab/run-configuration.json":
                 b'{"synthetic":true}\n'
         }
-        proof = {"ok": True, "native_cli_version": "0.45.6", "native_basic_injection": True,
+        proof = {"ok": True, "native_cli_version": NATIVE_CLI_VERSION, "native_basic_injection": True,
                  "actual_boto_client": True, "conditional_crud_and_hashes": True,
                  "bucket_path_and_host_denial": True, "reflected_upstream_key_redacted": True,
                  "source_credentials_retrieved": False, "fake_upstream_requests": FakeUpstream.requests,

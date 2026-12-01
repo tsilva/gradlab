@@ -29,8 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 INSTANCE = "https://app.infisical.com"
 PROJECT = "5078c850-3f93-46d8-8afe-82107df8b931"
 SOURCE_PROJECT = "8e69bfc0-24e8-4234-9ece-78e425ac4a8f"
-CLI = Path.home() / ".config/infisical/cli/0.45.6/infisical"
-CLI_SHA256 = "4f98044ecc959c7f71ce608c23092163c68a67c0aa8720dc46c552702207af6b"
+NATIVE_CLI_VERSION = "0.45.14"
+CLI = Path.home() / ".config/infisical/cli" / NATIVE_CLI_VERSION / "infisical"
+CLI_SHA256 = "4764210e6037f2d0f1116d99bbae378dd04b9b4a2d284d53f0884b44c42c4153"
 LINUX_SHA256 = "df0eb7cfd3ccaa3f7ec30b31e0ba0931ef8e876bc63220ff74810653e0027fcf"
 LINUX_ARCHIVE_SHA256 = "b427391e76113e351fa0509d6493cb400577dec26b28afb462c2c2f9c5a37d4d"
 LINUX_ARCHIVE_URL = "https://github.com/Infisical/cli/releases/download/v0.45.6/cli_0.45.6_linux_amd64.tar.gz"
@@ -170,7 +171,7 @@ def require_fake_proof():
     if (proof.get("ok") is not True or proof.get("source_credentials_retrieved") is not False
         or proof.get("temporary_services_removed") is not True
         or proof.get("worker_survives_creator_exit") is not True
-        or proof.get("native_cli_version") != "0.45.6"
+        or proof.get("native_cli_version") != NATIVE_CLI_VERSION
         or proof.get("source_pins") != source_pins()):
         raise SetupError("Current Runbox runtime requires a refreshed native fake-credential proof")
 
