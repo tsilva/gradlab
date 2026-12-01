@@ -281,6 +281,54 @@ class _StartInfoAdapter:
         return self.env.close()
 
 
+class _MarioInclusiveNoopAdapter(_StartInfoAdapter):
+    """Add the exact saved start to the provider's positive no-op distribution."""
+
+    def __init__(self, env, canonical, *, maximum: int, strict_v2: bool):
+        super().__init__(env, strict_v2=strict_v2)
+        self.maximum = maximum
+        self.canonical_handles = {}
+        mask = np.ones(1, dtype=np.bool_)
+        for index, start in enumerate(self.state_catalog):
+            canonical.reset(seed=0, options={"state_indices": np.array([index], dtype=np.int32)})
+            payload, = canonical.encode_snapshots(canonical.capture_snapshots(mask))
+            self.canonical_handles[start] = env.decode_snapshots([payload] * self.num_envs)
+
+    def reset(self, *, seed=None, options=None):
+        options = dict(options or {})
+        mask = np.asarray(options.get("reset_mask", np.ones(self.num_envs)), dtype=np.bool_)
+        starts = list(options.get("start_ids", [self.state_catalog[0]] * self.num_envs))
+        supplied_snapshots = options.get("snapshots")
+        snapshots = [None] * self.num_envs if supplied_snapshots is None else list(supplied_snapshots)
+        seeds = [seed + lane for lane in range(self.num_envs)] if isinstance(seed, int) else list(
+            seed if seed is not None else [None] * self.num_envs
+        )
+        canonical = {}
+        for lane in np.flatnonzero(mask):
+            if snapshots[lane] is not None:
+                continue
+            # A separate stream leaves the native seed for the positive delays
+            # untouched, and makes the decision independent of other lanes.
+            entropy = None if seeds[lane] is None else [int(seeds[lane]), 0x4E4F4F50]
+            rng = np.random.default_rng(entropy)
+            if rng.integers(self.maximum + 1) == 0:
+                start = starts[lane]
+                canonical[lane] = start
+                snapshots[lane] = self.canonical_handles[start][lane]
+                starts[lane] = seeds[lane] = None
+        if not canonical:
+            return super().reset(seed=seed, options=options)
+        observations, infos = super().reset(
+            seed=seeds, options={**options, "start_ids": starts, "snapshots": snapshots}
+        )
+        for lane, start in canonical.items():
+            if infos["noop_reset_count"][lane] != 0:
+                raise RuntimeError("the canonical Mario reset applied a nonzero delay")
+            infos["_noop_reset_count"][lane] = True
+            infos["start_id"][lane] = start
+        return observations, infos
+
+
 def super_mario_bros_nes_turbo_vec_env_type():
     try:
         from env_supermariobrosnes_turbo_emu import EnvSuperMarioBrosNesTurboEmuVecEnv
@@ -575,6 +623,7 @@ def _super_mario_native_vec_kwargs(
         runtime_rom_path=runtime_rom_path,
         packaged_info=False,
     )
+    native_kwargs.pop("noop_reset_include_zero", None)
     return _turbo_native_vec_kwargs(
         config,
         native_kwargs,
@@ -1189,15 +1238,33 @@ def _super_mario_bros_nes_turbo_make_vec_env(
     _require_provider(config, SUPERMARIOBROS_NES_TURBO_PROVIDER.provider_id)
     env_type = super_mario_vec_env_type()
     kwargs = dict(native_kwargs)
+    include_zero = config.env_args.get("noop_reset_include_zero", False)
+    maximum = kwargs.get("noop_reset_max", 0)
+    if include_zero and maximum and config.sticky_action_prob != 0:
+        raise ValueError("inclusive Mario no-op resets require sticky_action_prob=0")
     env = env_type(
         config.game,
         **kwargs,
     )
-    return _validated_turbo_start_info_adapter(
+    strict_v2 = super_mario_vec_env_type is super_mario_bros_nes_turbo_vec_env_type
+    adapter = _validated_turbo_start_info_adapter(
         env,
         SUPERMARIOBROS_NES_TURBO_PROVIDER.provider_id,
-        validate_contract=(super_mario_vec_env_type is super_mario_bros_nes_turbo_vec_env_type),
+        validate_contract=strict_v2,
     )
+    if not include_zero or not maximum:
+        return adapter
+    try:
+        canonical = env_type(
+            config.game, **{**kwargs, "num_envs": 1, "num_threads": 1, "noop_reset_max": 0}
+        )
+        try:
+            return _MarioInclusiveNoopAdapter(env, canonical, maximum=maximum, strict_v2=strict_v2)
+        finally:
+            canonical.close()
+    except BaseException:
+        adapter.close()
+        raise
 
 
 def _ale_py_make_vec_env(

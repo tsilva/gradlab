@@ -412,6 +412,7 @@ SUPERMARIOBROS_NES_TURBO_PROVIDER = EnvProvider(
     constructor_contract=ProviderConstructorContract(
         canonical_args=_TURBO_CANONICAL_ARGS,
         explicit_env_args=_TURBO_EXPLICIT_ENV_ARGS,
+        optional_env_args=frozenset({"noop_reset_include_zero"}),
         required_values={},
     ),
 )
@@ -854,6 +855,8 @@ def validate_provider_constructor_args(
             f"{label} has unexpected or canonically-owned {provider.provider_id} "
             f"constructor argument(s): {', '.join(unexpected_args)}"
         )
+    if "noop_reset_include_zero" in env_args and type(env_args["noop_reset_include_zero"]) is not bool:
+        raise ValueError(f"{label}.noop_reset_include_zero must be a boolean")
     for key, expected in contract.required_values.items():
         actual = env_args.get(key)
         if _provider_contract_values_equal(actual, expected):

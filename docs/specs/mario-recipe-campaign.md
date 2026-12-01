@@ -5,6 +5,13 @@ Super Mario Bros. Levels 1-1 through 8-3. The active Mario catalog keeps one
 launchable goal and recipe per published campaign checkpoint stage. Mixed-level
 and end-to-end experiments remain available in Git history.
 
+- New Mario per-level training and evaluation configurations default to
+  max-pooling the last two emulator frames in each action repeat. Resolved
+  Checkpoints retain their recorded observation preprocessing.
+- The pooled Level1-2 PPO+SIL experiment trains from scratch with a uniform
+  distribution over zero through 30 raw no-op frames. Its separate robustness
+  evaluation uses ten held-out episodes per delay, weights all 31 delays
+  equally, and reports the zero-no-op slice separately.
 - A recipe qualifies only after fresh training reaches at least 80 genuine
   level clears in a full latest rolling window of 100 completed target-origin
   episodes from that level's canonical start. Historical checkpoints and results

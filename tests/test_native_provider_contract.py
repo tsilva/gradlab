@@ -15,6 +15,7 @@ from gradlab.action_contract import MARIO_ACTION_TABLES
 from gradlab.env import EnvConfig, _bound_task_kernel, make_vec_envs
 from gradlab.env_providers import (
     _AleManualResetAdapter,
+    _MarioInclusiveNoopAdapter,
     _StartInfoAdapter,
     make_provider_vec_env,
     provider_descriptor,
@@ -1089,6 +1090,33 @@ class MarioNativeProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(env.kwargs["rom_path"], str(rom_path))
+
+    def test_inclusive_noops_restore_zero_and_leave_positive_seeds_unchanged(self) -> None:
+        provider = mock.Mock(num_envs=2, state_catalog=("Level1-1",))
+        canonical = mock.Mock()
+        canonical.encode_snapshots.return_value = (b"canonical",)
+        handle = object()
+        provider.decode_snapshots.return_value = (handle, handle)
+        provider.reset.return_value = (
+            np.zeros((2, 4, 84, 84), dtype=np.uint8),
+            {
+                "state_index": np.array([-1, 0], dtype=np.int32),
+                "start_source": np.array([1, 0], dtype=np.int8),
+                "_start_source": np.array([True, True]),
+                "noop_reset_count": np.array([0, 12], dtype=np.int64),
+                "_noop_reset_count": np.array([False, True]),
+            },
+        )
+        env = _MarioInclusiveNoopAdapter(provider, canonical, maximum=30, strict_v2=False)
+        _, infos = env.reset(seed=[16, 1], options={"start_ids": ["Level1-1", "Level1-1"]})
+
+        reset = provider.reset.call_args.kwargs
+        self.assertEqual(reset["seed"], [None, 1])
+        self.assertEqual(reset["options"]["snapshots"], [handle, None])
+        np.testing.assert_array_equal(reset["options"]["state_indices"], [-1, 0])
+        np.testing.assert_array_equal(infos["noop_reset_count"], [0, 12])
+        np.testing.assert_array_equal(infos["_noop_reset_count"], [True, True])
+        self.assertEqual(infos["start_id"].tolist(), ["Level1-1", "Level1-1"])
 
     def test_descriptor_does_not_invent_requested_signals(self) -> None:
         class Native:

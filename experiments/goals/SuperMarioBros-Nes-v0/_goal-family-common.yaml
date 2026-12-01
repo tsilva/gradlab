@@ -61,8 +61,8 @@ train:
           use_fire_reset: false
         # Emulator frame skip; fixes action repeat and observation cadence.
         frame_skip: 4
-        # Whether to max-pool adjacent frames; false matches the current native-vector Mario contract.
-        max_pool_frames: false
+        # Max-pool the last two emulator frames in each action repeat, as in Atari preprocessing.
+        max_pool_frames: true
         # Random sticky action probability; 0 disables stochastic action repetition for this contract.
         sticky_action_prob: 0.0
         # Square resize target for native preprocessing.

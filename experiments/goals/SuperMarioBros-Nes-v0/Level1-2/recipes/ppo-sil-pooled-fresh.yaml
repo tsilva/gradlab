@@ -1,0 +1,22 @@
+defaults:
+- ../../../../recipes/_presets/mario-actor-sil-ppo@_global_
+- _self_
+recipe_id: ppo-sil-pooled-fresh
+description: Fresh pooled Level1-2 PPO+SIL with uniformly sampled 0–30 no-op starts.
+reward_shape: speedrun-v1
+seeds: [13]
+train:
+  timesteps: 33554432
+  checkpoint_steps: [8388608, 16777216, 20971520, 25165824, 29360128]
+  early_stop:
+    conditions:
+      clear_100:
+        start_after_steps: 29360128
+  environment:
+    env_config:
+      env_args:
+        noop_reset_max: 30
+        noop_reset_include_zero: true
+  backend:
+    config:
+      ent_coef_final: 1.0e-4
