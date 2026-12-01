@@ -415,11 +415,12 @@ class ConfigValidationTests(unittest.TestCase):
                     },
                 )
 
-        self.assertEqual(actor_critic_recipes, 64)
+        self.assertEqual(actor_critic_recipes, 65)
 
-    def test_every_mario_level_recipe_disables_eval_and_preserves_its_clear_contract(self) -> None:
+    def test_every_mario_campaign_recipe_disables_eval_and_preserves_its_clear_contract(self) -> None:
         mario_root = Path("experiments/goals/SuperMarioBros-Nes-v0")
-        recipes = sorted(mario_root.glob("Level[1-8]-[1-4]/recipes/*.yaml"))
+        research = mario_root / "Level1-2/recipes/ppo-sil-pooled-fresh.yaml"
+        recipes = sorted(set(mario_root.glob("Level[1-8]-[1-4]/recipes/*.yaml")) - {research})
 
         self.assertEqual(len(recipes), 33)
         for recipe_path in recipes:
@@ -537,7 +538,7 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(report.counts["json_files"], 0)
         self.assertGreaterEqual(report.counts["yaml_files"], 15)
         self.assertGreaterEqual(report.counts["goals"], 1)
-        self.assertEqual(report.counts["train_recipes"], 66)
+        self.assertEqual(report.counts["train_recipes"], 67)
         self.assertGreaterEqual(report.counts["env_configs"], 0)
         self.assertEqual(report.counts["benchmark_profiles"], 4)
         self.assertEqual(report.counts["workspace_manifests"], 1)
@@ -972,11 +973,11 @@ class ConfigValidationTests(unittest.TestCase):
                 self.assertEqual(config["n_envs"], 16)
                 self.assertEqual(config["obs_crop"], [32, 0, 0, 0])
                 self.assertEqual(config["obs_resize"], [84, 84])
+                self.assertTrue(config["max_pool_frames"])
                 self.assertTrue({"env_provider", "env_threads", "reward_mode"}.isdisjoint(config))
                 self.assertEqual(task["events"]["stalled"], stalled_event)
         train_config = document["train"]["environment"]["env_config"]
         self.assertEqual(train_config["state"], "Level1-1")
-        self.assertFalse(train_config["max_pool_frames"])
         self.assertEqual(train_config["sticky_action_prob"], 0.0)
         self.assertEqual(
             document["train"]["environment"]["task"]["termination"]["failure"],

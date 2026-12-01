@@ -13,6 +13,7 @@ from gradlab.checkpoint_schedule import CheckpointSchedule
 
 ROOT = Path(__file__).resolve().parents[1]
 GOALS = ROOT / "experiments/goals/SuperMarioBros-Nes-v0"
+POOLED_RESEARCH_RECIPE = GOALS / "Level1-2/recipes/ppo-sil-pooled-fresh.yaml"
 LEVELS = tuple(
     f"Level{world}-{stage}"
     for world in range(1, 9)
@@ -85,13 +86,33 @@ def test_campaign_covers_exactly_31_ordinary_levels_without_final_level():
     recipes = [campaign_recipe(level) for level in LEVELS]
     final_goal = GOALS / "Level8-4"
     assert set(GOALS.glob("Level[1-8]-[1-4]/recipes/*.yaml")) == {
-        *recipes, final_goal / "recipes/ppo.yaml", final_goal / "recipes/ppo-sil.yaml",
+        *recipes, POOLED_RESEARCH_RECIPE,
+        final_goal / "recipes/ppo.yaml", final_goal / "recipes/ppo-sil.yaml",
     }
     assert {path.parent.name for path in GOALS.glob("Level[1-8]-[1-4]/_goal.yaml")} == {
         *LEVELS, "Level8-4",
     }
     assert {path.parent.parent.name for path in recipes} == set(LEVELS)
     assert len(recipes) == len(LEVELS) == 31
+
+
+def test_pooled_research_recipe_keeps_inclusive_noops_and_separate_evaluation():
+    resolved = compose_resolved_train_documents(
+        GOALS / "Level1-2/_goal.yaml", POOLED_RESEARCH_RECIPE,
+    )
+    config = resolved.effective["train_config"]
+    assert config["state"] == "Level1-2"
+    assert config["max_pool_frames"] is True
+    assert config["env_args"]["noop_reset_max"] == 30
+    assert config["env_args"]["noop_reset_include_zero"] is True
+    assert config["training_backend"]["config"]["sil"]["enabled"] is True
+    assert config["checkpoint_eval_backend"] == "none"
+    assert not config.get("initialization")
+    native_kwargs = provider_native_vec_kwargs(
+        resolved.effective_training.environment, n_envs=1,
+        native_obs_crop=lambda _: None, state_weight_mapping=lambda _: {},
+    )
+    assert "noop_reset_include_zero" not in native_kwargs
 
 
 @pytest.mark.parametrize("name, uses_sil", [("ppo", False), ("ppo-sil", True)])

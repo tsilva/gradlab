@@ -25,12 +25,15 @@ class ProviderConstructorContract:
     required_config_values: Mapping[str, object] = field(default_factory=dict)
     required_nested_values: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     allowed_nested_args: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    adapter_env_args: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         overlap = (
             (self.canonical_args & self.explicit_env_args)
             | (self.canonical_args & self.optional_env_args)
             | (self.explicit_env_args & self.optional_env_args)
+            | ((self.canonical_args | self.explicit_env_args | self.optional_env_args)
+               & self.adapter_env_args)
         )
         if overlap:
             raise ValueError(f"provider constructor argument ownership overlaps: {sorted(overlap)}")
@@ -412,7 +415,7 @@ SUPERMARIOBROS_NES_TURBO_PROVIDER = EnvProvider(
     constructor_contract=ProviderConstructorContract(
         canonical_args=_TURBO_CANONICAL_ARGS,
         explicit_env_args=_TURBO_EXPLICIT_ENV_ARGS,
-        optional_env_args=frozenset({"noop_reset_include_zero"}),
+        adapter_env_args=frozenset({"noop_reset_include_zero"}),
         required_values={},
     ),
 )
@@ -849,7 +852,8 @@ def validate_provider_constructor_args(
             f"{label} missing explicit {provider.provider_id} constructor argument(s): "
             + ", ".join(missing_args)
         )
-    unexpected_args = sorted(actual_args - contract.explicit_env_args - contract.optional_env_args)
+    allowed_args = contract.explicit_env_args | contract.optional_env_args | contract.adapter_env_args
+    unexpected_args = sorted(actual_args - allowed_args)
     if unexpected_args:
         raise ValueError(
             f"{label} has unexpected or canonically-owned {provider.provider_id} "
