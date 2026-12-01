@@ -10,8 +10,9 @@ The worker performs recipe-aware preflight and exact-source admission only when
 the preceding Run is terminal. It creates no worker capability while waiting.
 
 Inspect the resulting job with `gradlab jobs show JOB_ID`. Its subjects retain
-admission identities and terminal receipts. Each Run has one lock-protected
-long-lived observer. Observers request `experiment follow --pretty` so large
+admission identities and terminal receipts. Sequential batches use one
+lock-protected long-lived observer for each admitted Run. These observers
+request `experiment follow --pretty` so large
 immutable snapshots pass line-bounded output redaction intact without changing
 its limits. An interrupted observer can reconnect without resubmission. Failed
 access, source drift, operational failures and uncertain admissions stop the
@@ -31,9 +32,9 @@ in the job work directory's `startup-verified.json` with `run_id`, `image_digest
 `gpu_assigned`, `cuda_tensor_verified` and `learner_cuda_verified`. All three checks
 must be true. This acknowledgement never replaces the underlying evidence.
 
-Batch cancellation stops future admissions; already admitted Runs keep their
-finite bounds and observers. A completed queue proves terminal processing, not
-Acceptance or recipe qualification. Review the scientific receipts separately.
+Batch cancellation stops future admissions. Already admitted Runs keep their
+finite bounds. Review the scientific receipts for Acceptance or recipe
+qualification after the queue records terminal processing.
 
 Batch enqueue starts a worker restricted to `experiment-batch` jobs. It preserves
 other queued job types without claiming or recovering them. For explicit scoped
@@ -74,6 +75,14 @@ cannot hard-abort a shared container. Status exposes `attempt_finalized`,
 which can become true while sibling Runs drain or train. The usual
 `completed` and `wait --until terminal` still wait for dstack resource release.
 The allocation remains active until all member process trees are gone.
+
+After shared admission, the batch checks one Run at a time through the standard
+short-lived experiment command. A temporary access failure delays observation.
+Three consecutive unavailable observations for a Run block the batch for
+review and retain its admission evidence. After restoring access, retry the
+queue job to resume observation of the same allocation. Once the allocation
+has ended and the Attempt receipts are present, the queue records each outcome,
+including an individual cooperative cancellation with a complete drain.
 
 An uncertain admission requires read-only reconciliation of the allocation
 and its member manifests before any further admission. After verified task

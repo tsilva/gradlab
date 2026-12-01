@@ -1,4 +1,4 @@
-"""Deferred, sequential experiment admission in the existing durable job queue.
+"""Deferred experiment admission in the existing durable job queue.
 
 Commands inherit the operator's supplied environment. Queue payloads and
 observer snapshots contain metadata, never session capabilities.
@@ -33,6 +33,7 @@ from gradlab.job_queue import (
 TYPE = "experiment-batch"
 VERSION = 1
 RUN = re.compile(r"gradlab-[0-9a-f]{32}\Z")
+SHARED_OBSERVATION_FAILURE_LIMIT = 3
 
 
 def _write(path: Path, value: dict) -> None:
@@ -61,6 +62,8 @@ def _shared_member_staged(receipt: dict, allocation: str) -> bool:
     dstack = receipt.get("dstack") or {}
     return (
         RUN.fullmatch(str(receipt.get("run_id") or "")) is not None
+        and isinstance(receipt.get("attempt_id"), str)
+        and bool(receipt["attempt_id"])
         and dstack.get("task") == allocation
         and dstack.get("status") == "staged"
     )
@@ -497,32 +500,26 @@ class ExperimentBatch:
         task = allocation_id(p["batch_id"])
         intents = p["intents"]
         rows = [subjects[intent["key"]] for intent in intents]
-        if all(subject["state"] == "submitted" for subject in rows):
-            details = [subject["detail"] for subject in rows]
-            snapshots = [_observer(p, detail["run_id"], work) for detail in details]
-            if not all(snapshot and snapshot.get("completed") for snapshot in snapshots):
-                return wait
-            terminals = [snapshot.get("attempt_terminal") or {} for snapshot in snapshots]
-            states = [
-                "succeeded" if terminal.get("state") in {"succeeded", "stopped", "complete_local"}
-                and (terminal.get("drain") or {}).get("complete") else "failed"
-                for terminal in terminals
-            ]
-            with store.connection() as connection:
-                connection.execute(
-                    "UPDATE job_subjects SET exclusive_key = NULL WHERE job_id = ? AND exclusive_key = ?",
-                    (job["job_id"], "experiment-batch:" + p["target"]),
-                )
-            return HandlerResult(
-                state="succeeded" if all(state == "succeeded" for state in states) else "failed",
-                message="Shared dstack task released; each Run has its own terminal outcome",
-                subjects=tuple(
-                    SubjectUpdate("experiment-intent", intent["key"], state,
-                                  {**detail, "attempt_terminal": terminal})
-                    for intent, state, detail, terminal in zip(intents, states, details, terminals)
-                ),
+        details = [subject.get("detail") or {} for subject in rows]
+        submission_path = work / "allocation-submission.json"
+        if submission_path.is_file():
+            saved_apply = json.loads(submission_path.read_text())
+            receipt = next(
+                (record for record in reversed(saved_apply["records"]) if "event" not in record),
+                {},
             )
-        if any(subject["state"] == "submission_uncertain" for subject in rows):
+            if (
+                saved_apply["returncode"] == 0
+                and all(_shared_member_staged(detail, task) for detail in details)
+                and receipt.get("allocation") == task
+                and receipt.get("runs") == [detail["run_id"] for detail in details]
+            ):
+                return self._observe_shared(p, job, store, work, rows, task)
+        if submission_path.exists() or any(
+            detail.get("shared_submission_started")
+            or subject["state"] in {"submission_uncertain", "submitted"}
+            for subject, detail in zip(rows, details)
+        ):
             return HandlerResult(
                 state="blocked",
                 message="Shared admission acknowledgement is uncertain; reconcile the allocation and member manifests",
@@ -572,7 +569,7 @@ class ExperimentBatch:
                 subjects=(SubjectUpdate("experiment-intent", intent["key"], "running", receipt),),
             )
 
-        details = [subject["detail"] for subject in rows]
+        details = [{**detail, "shared_submission_started": True} for detail in details]
         canceled = store.checkpoint(
             job["job_id"], kind="shared-allocation-submitting",
             subjects=tuple(
@@ -594,6 +591,82 @@ class ExperimentBatch:
                 SubjectUpdate("experiment-intent", intent["key"], "submitted", detail)
                 for intent, detail in zip(intents, details)
             ),
+        )
+
+    def _observe_shared(self, p, job, store, work, rows, task):
+        # Serialize short status sessions through the queue worker. Concurrent
+        # followers can contend for the same managed transport, and one lost
+        # connection must not determine a member's outcome.
+        pending = [row for row in rows if not row["detail"].get("attempt_terminal")]
+        if pending:
+            subject = min(pending, key=lambda row: row["detail"].get("observed_at", 0))
+            detail = dict(subject["detail"])
+            run = detail["run_id"]
+            prior_failures = detail.pop("observation_failures", 0)
+            try:
+                status = _call(
+                    p, ["experiment", "status", "--run", run, "--json"],
+                    work / (run + ".shared-status.json"),
+                )
+            except (OSError, RuntimeError):
+                status = {}
+            detail["observed_at"] = time.time()
+            dstack = status.get("dstack") or {}
+            terminal = status.get("attempt_terminal") or {}
+            completed = status.get("completed") is True
+            observed = (
+                status.get("run_id") == run
+                and status.get("attempt_id") == detail["attempt_id"]
+                and status.get("shared_allocation") == task
+                and dstack.get("task") == task
+                and dstack.get("status") not in {None, "unreachable", "not-found"}
+                and isinstance(status.get("completed"), bool)
+                and (not completed or (
+                    dstack.get("terminal") is True
+                    and terminal.get("run_id") == run
+                    and terminal.get("attempt_id") == detail["attempt_id"]
+                ))
+            )
+            failures = 0 if observed else prior_failures + 1
+            if failures:
+                detail["observation_failures"] = failures
+            elif completed:
+                detail["attempt_terminal"] = terminal
+            update = SubjectUpdate("experiment-intent", subject["subject_id"], "submitted", detail)
+            if failures >= SHARED_OBSERVATION_FAILURE_LIMIT:
+                return HandlerResult(
+                    state="blocked",
+                    message="Shared allocation status unavailable; review access and retry observation",
+                    subjects=(update,),
+                )
+            return HandlerResult(
+                state="retry_wait",
+                available_at=time.time() + (
+                    1 if detail.get("attempt_terminal") else max(1, 30 / len(pending))
+                ),
+                subjects=(update,),
+            )
+
+        updates = []
+        for row in rows:
+            detail = row["detail"]
+            terminal = detail["attempt_terminal"]
+            outcome = "failed"
+            if (terminal.get("drain") or {}).get("complete"):
+                if terminal.get("state") in {"succeeded", "stopped", "complete_local"}:
+                    outcome = "succeeded"
+                elif terminal.get("state") == "canceled":
+                    outcome = "canceled"
+            updates.append(SubjectUpdate("experiment-intent", row["subject_id"], outcome, detail))
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE job_subjects SET exclusive_key = NULL WHERE job_id = ? AND exclusive_key = ?",
+                (job["job_id"], "experiment-batch:" + p["target"]),
+            )
+        return HandlerResult(
+            state="failed" if any(update.state == "failed" for update in updates) else "succeeded",
+            message="Shared dstack task released; each Run has its own terminal outcome",
+            subjects=tuple(updates),
         )
 
 

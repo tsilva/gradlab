@@ -101,7 +101,8 @@ def test_shared_allocation_claim_prevents_duplicate_apply(tmp_path, monkeypatch)
         subjects=tuple(
             SubjectUpdate(
                 "experiment-intent", f"intent-{index}", "running",
-                {"run_id": run_id, "dstack": {"task": task, "status": "staged"}},
+                {"run_id": run_id, "attempt_id": f"attempt-{index}",
+                 "dstack": {"task": task, "status": "staged"}},
             )
             for index, run_id in enumerate(run_ids)
         ),
@@ -119,6 +120,10 @@ def test_shared_allocation_claim_prevents_duplicate_apply(tmp_path, monkeypatch)
     with pytest.raises(RuntimeError, match="lost apply"):
         batch.ExperimentBatch().advance(job)
     assert batch.ExperimentBatch().advance(job).state == "blocked"
+    store.finish(job["job_id"], batch.HandlerResult(state="failed"))
+    store.retry(job["job_id"])
+    job = store.claim_next()
+    assert batch.ExperimentBatch().advance(job).state == "blocked"
     assert calls == [["experiment", "submit-shared", "--allocation", task,
                       "--run", run_ids[0], "--run", run_ids[1]]]
 
@@ -134,7 +139,8 @@ def test_claimed_shared_batch_stages_each_member_before_applying(tmp_path, monke
         calls.append(arguments[1])
         if arguments[1] == "launch":
             key = arguments[arguments.index("--submission-key") + 1]
-            return {"run_id": run_ids[int(key[-1])], "dstack": {"task": task, "status": "staged"}}
+            return {"run_id": run_ids[int(key[-1])], "attempt_id": f"attempt-{key[-1]}",
+                    "dstack": {"task": task, "status": "staged"}}
         assert arguments == ["experiment", "submit-shared", "--allocation", task,
                              "--run", run_ids[0], "--run", run_ids[1]]
         return {"allocation": task, "runs": list(run_ids), "status": "submitted"}
@@ -148,6 +154,99 @@ def test_claimed_shared_batch_stages_each_member_before_applying(tmp_path, monke
             job = store.claim_next()
     assert calls == ["launch", "launch", "submit-shared"]
     assert [row["state"] for row in store.subjects(job["job_id"])] == ["submitted", "submitted"]
+
+
+def submitted_shared_batch(store, job, *, fail_old_observers=False):
+    task = batch.allocation_id(job["payload"]["batch_id"])
+    run_ids = (RUN, "gradlab-" + "c" * 32)
+    work = store.work_root / job["job_id"]
+    work.mkdir(parents=True)
+    batch._write(work / "allocation-submission.json", {
+        "returncode": 0, "records": [{"allocation": task, "runs": list(run_ids)}],
+    })
+    store.checkpoint(job["job_id"], kind="test-submitted", subjects=tuple(
+        SubjectUpdate("experiment-intent", f"intent-{index}", "submitted", {
+            "run_id": run_id, "attempt_id": f"attempt-{index}",
+            "dstack": {"task": task, "status": "staged"},
+        })
+        for index, run_id in enumerate(run_ids)
+    ))
+    if fail_old_observers:
+        for run in run_ids:
+            batch._write(work / (run + ".observer-error.json"), {
+                "returncode": 1, "terminal_snapshot_received": False,
+            })
+        store.finish(job["job_id"], batch.HandlerResult(state="failed"))
+        store.retry(job["job_id"])
+    return task, run_ids
+
+
+def test_shared_observation_recovers_existing_batch_and_keeps_cancellation_local(
+    tmp_path, monkeypatch,
+):
+    store, job = setup_job(tmp_path, shared=True)
+    task, run_ids = submitted_shared_batch(store, job, fail_old_observers=True)
+    job = store.claim_next()
+    calls = []
+
+    def observe(_payload, arguments, _path):
+        run = arguments[3]
+        assert arguments == ["experiment", "status", "--run", run, "--json"]
+        index = run_ids.index(run)
+        calls.append(run)
+        if calls.count(run) == 1 and index == 0:
+            raise RuntimeError("Experiment command failed")
+        released = calls.count(run) > 1
+        outcome = "canceled" if index == 0 else "complete_local"
+        return {
+            "run_id": run, "attempt_id": f"attempt-{index}", "shared_allocation": task,
+            "dstack": {"task": task, "status": "done" if released else "running",
+                       "terminal": released},
+            "completed": released,
+            "attempt_terminal": {"state": outcome, "drain": {"complete": True},
+                                 "run_id": run, "attempt_id": f"attempt-{index}"},
+        }
+
+    monkeypatch.setattr(batch, "_call", observe)
+    for _ in range(4):
+        result = batch.ExperimentBatch().advance(job)
+        assert result.state == "retry_wait"
+        store.finish(job["job_id"], replace(result, available_at=time.time() - 1))
+        job = store.claim_next()
+    result = batch.ExperimentBatch().advance(job)
+    assert result.state == "succeeded"
+    store.finish(job["job_id"], result)
+    assert calls == [*run_ids, *run_ids]
+    assert [row["state"] for row in store.subjects(job["job_id"])] == ["canceled", "succeeded"]
+
+
+def test_shared_observation_blocks_after_bounded_attempts_without_run_failure(
+    tmp_path, monkeypatch,
+):
+    store, job = setup_job(tmp_path, shared=True)
+    task, run_ids = submitted_shared_batch(store, job)
+
+    def unavailable(_payload, arguments, _path):
+        run = arguments[3]
+        assert arguments == ["experiment", "status", "--run", run, "--json"]
+        return {
+            "run_id": run, "attempt_id": f"attempt-{run_ids.index(run)}",
+            "shared_allocation": task, "dstack": {"task": task, "status": "unreachable"},
+        }
+
+    monkeypatch.setattr(batch, "_call", unavailable)
+    for _ in range(2 * batch.SHARED_OBSERVATION_FAILURE_LIMIT - 2):
+        result = batch.ExperimentBatch().advance(job)
+        assert result.state == "retry_wait"
+        store.finish(job["job_id"], replace(result, available_at=time.time() - 1))
+        job = store.claim_next()
+    result = batch.ExperimentBatch().advance(job)
+    assert result.state == "blocked"
+    assert "retry observation" in result.message
+    store.finish(job["job_id"], result)
+    subjects = store.subjects(job["job_id"])
+    assert all(row["state"] == "blocked" for row in subjects)
+    assert all("attempt_terminal" not in row["detail"] for row in subjects)
 
 
 def test_cli_records_accept_multiline_json_and_admission_events():
