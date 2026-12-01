@@ -1,0 +1,4 @@
+interface:
+  display_name: "gradlab: Publish Policy Release"
+  short_description: "Publish and verify an accepted GradLab policy release"
+  default_prompt: "Use $gradlab_publish-policy-release to prepare the accepted policy release for review and publish it after approval."

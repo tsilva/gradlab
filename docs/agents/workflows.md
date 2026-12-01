@@ -44,7 +44,7 @@ intent again before finishing as required by the specification policy.
 | Optimize architecture, rollout size, rewards, or another backend | Explicit experiment plan covering the requested axes |
 | Distill pinned categorical teachers | Compile a `gradlab.distill` recipe and verify the input snapshot before the normal local launch path |
 | Publish this unevaluated Checkpoint | `gradlab_upload-checkpoint`, Checkpoint Publication path |
-| Publish this accepted Policy to HF/YouTube | `gradlab_upload-checkpoint`, accepted-release path |
+| Publish this accepted Policy to HF/YouTube | `gradlab_publish-policy-release`, with the accepted-release draft approval |
 | Create or refresh this game's public dashboard | `gradlab_upload-checkpoint`, [dashboard procedure](../../.codex/skills/gradlab_upload-checkpoint/references/dashboard.md) |
 | Update this existing YouTube description | `gradlab_upload-youtube-video`, existing-video path |
 | Publish the next Python package release | `gradlab_build-release`, publication path |

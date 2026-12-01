@@ -8,7 +8,7 @@ description: Maintain GradLab YouTube videos, metadata, thumbnails, playlists, p
 ## When to use
 
 Use for existing-video maintenance or an explicitly requested standalone upload.
-Accepted checkpoint-release previews use `$gradlab_upload-checkpoint` and its durable
+Accepted Policy Release previews use `$gradlab_publish-policy-release` and its durable
 worker. Existing release-upload uncertainty stays with its existing job.
 
 ## Prepare

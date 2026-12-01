@@ -22,7 +22,9 @@ admitted worker. Preserve active immutable run snapshots and the
 
 Follow the applicable outbound approval policy and
 [$gradlab_upload-checkpoint](.codex/skills/gradlab_upload-checkpoint/SKILL.md)
-for Hub uploads. Standalone Hub maintenance does not qualify LFS/Xet transfers,
+for Checkpoint uploads or
+[$gradlab_publish-policy-release](.codex/skills/gradlab_publish-policy-release/SKILL.md)
+for accepted Policy Releases. Standalone Hub maintenance does not qualify LFS/Xet transfers,
 YouTube, Modal or durable Publication; those operations need their own
 compatible access and workflow.
 
@@ -57,7 +59,7 @@ When changing dstack host behavior, preserve the root-owned runtime-image cleanu
 
 ## Publication and Package Releases
 
-- For Checkpoint Publication or accepted Policy Releases, use `$gradlab_upload-checkpoint` in `.codex/skills/gradlab_upload-checkpoint`; use `$private-skills_model-card-author` for generated-card quality.
+- Use `$gradlab_upload-checkpoint` for Checkpoint Publication and `$gradlab_publish-policy-release` for accepted Policy Releases. An ambiguous combined-model upload needs an explicit workflow choice before public writes. Use `$private-skills_model-card-author` for generated-card quality.
 - For standalone YouTube maintenance, use `$gradlab_upload-youtube-video` in `.codex/skills/gradlab_upload-youtube-video`. Its `references/release-metadata.md` owns preview policy; checkpoint-release previews use the durable publisher.
 - For GradLab Python releases, use `$gradlab_build-release` in `.codex/skills/gradlab_build-release`, which composes the shared `$private-skills_release-workflow`. The project launcher prepares metadata and pushes the release tag; GitHub Actions owns source validation, all release builds, artifact audits, and trusted publication. Normal release or validation requests do not build locally.
 

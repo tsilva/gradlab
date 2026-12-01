@@ -1,16 +1,19 @@
 ---
 name: gradlab_upload-checkpoint
-description: Publish GradLab checkpoints or accepted policy releases, verify Hugging Face replays and collections, and create or refresh game dashboards.
+description: Publish GradLab Checkpoints and verify their Hugging Face bundles, replays, and collections, or create or refresh a game dashboard. Use the policy-release skill for accepted Policy Releases.
 ---
 
 # Upload Checkpoint
 
 ## When to use
 
-Choose Checkpoint Publication, accepted Release, or evaluation/Promotion.
-Checkpoint Publication can expose unevaluated artifacts. An accepted Release
-requires exact verified goal-owned Acceptance evidence; requested evaluation uses
-`$gradlab_launch-experiment`. A bare combined-model upload selects accepted Release.
+Use this skill for explicit Checkpoint Publication. A Checkpoint can be
+published before evaluation. Route an explicitly requested accepted Policy
+Release to [$gradlab_publish-policy-release](../gradlab_publish-policy-release/SKILL.md).
+If the user only asks for a combined-model upload and the publication type is
+unclear, resolve whether they mean a Checkpoint or an accepted Release before
+public writes. Requested evaluation uses `$gradlab_launch-experiment`.
+
 For standalone game dashboard creation or maintenance, use the
 [dashboard procedure](references/dashboard.md).
 
@@ -21,9 +24,7 @@ Apply the repository specification review once for this task. Read
 Read the requested path in [operations.md](references/operations.md).
 For Hugging Face model cards, use `$private-skills_model-card-author` for the
 compact Results, Quick start, and Provenance layout. Check generated cards
-against that guidance through the renderer and verified inputs. For visual
-Releases, also read the
-[preview contract](../gradlab_upload-youtube-video/references/release-metadata.md).
+against that guidance through the renderer and verified inputs.
 
 ## Act
 
@@ -31,7 +32,7 @@ For completed direct local-only Runs, use `gradlab publish-local <run-directory>
 For queued Runs, inspect their supervisor-owned public inventory. Tracker sync
 requires its own request and preserves the original `complete_local` outcome.
 
-For a visual or interactive Checkpoint or Release going to a Hugging Face model
+For a visual or interactive Checkpoint going to a Hugging Face model
 repo, include a representative episode from the exact Policy as root `replay.mp4`
 in the verified bundle. For game uploads, add the model repo to the owner's
 canonical environment collection, creating it if absent.
@@ -41,14 +42,6 @@ Follow the [model upload procedure](references/operations.md#publish-a-model-on-
 for authorization, transport, and verification. When the applicable outbound
 policy authorizes the selected Checkpoint upload from the owner's explicit
 request, proceed after verification without a separate draft approval.
-
-For accepted Releases, resolve the catalog Checkpoint, open `gradlab play --run <id>`,
-capture/render the current completed episode, run credential preflight, preview
-metadata, and admit once after the required public draft approval.
-Retain the job ID/fingerprint. The player service/worker owns generated metadata,
-resumable uploads, HF commits/tags, final privacy, and the dashboard refresh.
-Confirm the dashboard destination in the Release draft. Quality fixes belong in
-the shared renderer or verified inputs. There is no standalone headless HF-release CLI.
 
 ## Recover
 
@@ -64,6 +57,4 @@ Preview on the model page, and game collection membership where applicable.
 For game uploads, verify the dashboard row and the Space's first position in the
 collection. Report a verified model publication and any blocked dashboard update
 separately so a retry can reconcile the existing model.
-For accepted Releases, also require job success and the reference's Release
-checklist. Report the result identity, public links, and applicable job and
-evidence details. Distinguish Checkpoint Publication from accepted Release.
+Report the verified Checkpoint identity, immutable revision, and public links.

@@ -6,7 +6,7 @@ Apply the [entry skill](../SKILL.md)'s preparation;
 
 ## Checkpoint-release previews
 
-Use `$gradlab_upload-checkpoint` and the existing player Publication worker. Do not use
+Use `$gradlab_publish-policy-release` and the existing player Publication worker. Do not use
 `scripts/upload_youtube_video.py` to upload a second release preview. The worker
 owns generated metadata, admitted capture identity, resumable sessions,
 processing verification, HF cross-links, environment containers, thumbnails,
