@@ -3,6 +3,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -15,7 +16,7 @@ RUN = "gradlab-" + "a" * 32
 SHA = "b" * 40
 
 
-def setup_job(tmp_path, *, count=2, after_run=None):
+def setup_job(tmp_path, *, count=2, after_run=None, shared=False):
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "gradlab"\n')
     (tmp_path / "src/gradlab").mkdir(parents=True)
     recipe = "experiments/goals/Mario/Level1-1/recipes/ppo.yaml"
@@ -42,6 +43,11 @@ def setup_job(tmp_path, *, count=2, after_run=None):
             for i in range(count)
         ],
     }
+    if shared:
+        payload["shared_training"] = {
+            "max_concurrent_runs": count, "member_ram_mib": 8192,
+            "member_vram_mib": 3072, "member_disk_mib": 2048,
+        }
     store = JobStore(payload["queue_root"])
     admitted = store.enqueue(
         job_type=batch.TYPE,
@@ -86,18 +92,17 @@ def startup_proof(store, job):
 
 
 def test_shared_allocation_claim_prevents_duplicate_apply(tmp_path, monkeypatch):
-    store, job = setup_job(tmp_path)
-    job["payload"]["shared_training"] = {
-        "max_concurrent_runs": 2, "member_ram_mib": 8192,
-        "member_vram_mib": 3072, "member_disk_mib": 2048,
-    }
+    store, job = setup_job(tmp_path, shared=True)
     task = batch.allocation_id(job["payload"]["batch_id"])
     git_ready(monkeypatch)
     run_ids = (RUN, "gradlab-" + "c" * 32)
     store.checkpoint(
         job["job_id"], kind="test-staged",
         subjects=tuple(
-            SubjectUpdate("experiment-intent", f"intent-{index}", "running", {"run_id": run_id})
+            SubjectUpdate(
+                "experiment-intent", f"intent-{index}", "running",
+                {"run_id": run_id, "dstack": {"task": task, "status": "staged"}},
+            )
             for index, run_id in enumerate(run_ids)
         ),
     )
@@ -116,6 +121,33 @@ def test_shared_allocation_claim_prevents_duplicate_apply(tmp_path, monkeypatch)
     assert batch.ExperimentBatch().advance(job).state == "blocked"
     assert calls == [["experiment", "submit-shared", "--allocation", task,
                       "--run", run_ids[0], "--run", run_ids[1]]]
+
+
+def test_claimed_shared_batch_stages_each_member_before_applying(tmp_path, monkeypatch):
+    store, job = setup_job(tmp_path, shared=True)
+    task = batch.allocation_id(job["payload"]["batch_id"])
+    git_ready(monkeypatch)
+    run_ids = (RUN, "gradlab-" + "c" * 32)
+    calls = []
+
+    def command(_payload, arguments, _path):
+        calls.append(arguments[1])
+        if arguments[1] == "launch":
+            key = arguments[arguments.index("--submission-key") + 1]
+            return {"run_id": run_ids[int(key[-1])], "dstack": {"task": task, "status": "staged"}}
+        assert arguments == ["experiment", "submit-shared", "--allocation", task,
+                             "--run", run_ids[0], "--run", run_ids[1]]
+        return {"allocation": task, "runs": list(run_ids), "status": "submitted"}
+
+    monkeypatch.setattr(batch, "_call", command)
+    assert [row["state"] for row in store.subjects(job["job_id"])] == ["running", "running"]
+    for advance in range(3):
+        result = batch.ExperimentBatch().advance(job)
+        store.finish(job["job_id"], replace(result, available_at=time.time() - 1))
+        if advance < 2:
+            job = store.claim_next()
+    assert calls == ["launch", "launch", "submit-shared"]
+    assert [row["state"] for row in store.subjects(job["job_id"])] == ["submitted", "submitted"]
 
 
 def test_cli_records_accept_multiline_json_and_admission_events():

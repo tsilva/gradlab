@@ -57,6 +57,15 @@ def _rows(text: str) -> list[dict]:
     return result
 
 
+def _shared_member_staged(receipt: dict, allocation: str) -> bool:
+    dstack = receipt.get("dstack") or {}
+    return (
+        RUN.fullmatch(str(receipt.get("run_id") or "")) is not None
+        and dstack.get("task") == allocation
+        and dstack.get("status") == "staged"
+    )
+
+
 def _command(payload: dict, arguments: list[str], *, follow: bool = False) -> list[str]:
     # A caller may explicitly supply a nonsecret argv executor. Never discover
     # launchers from checkout metadata or place capabilities in this vector.
@@ -530,8 +539,11 @@ class ExperimentBatch:
             return HandlerResult(state="blocked", message="Shared allocation source changed or is dirty")
 
         for intent, subject in zip(intents, rows):
-            if subject["state"] == "running":
+            saved = subject.get("detail") or {}
+            if _shared_member_staged(saved, task):
                 continue
+            if saved:
+                return HandlerResult(state="blocked", message="Unrecognized shared member staging evidence")
             detail = {"submission_key": intent["key"], "shared_allocation": task}
             canceled = store.checkpoint(
                 job["job_id"], kind="shared-member-staging",
@@ -553,7 +565,7 @@ class ExperimentBatch:
                  "--json", *options],
                 work / (intent["key"] + "-admission.json"),
             )
-            if not RUN.fullmatch(receipt.get("run_id", "")) or receipt.get("dstack", {}).get("task") != task:
+            if not _shared_member_staged(receipt, task):
                 return HandlerResult(state="blocked", message="Shared member manifest receipt is missing")
             return HandlerResult(
                 state="retry_wait", available_at=time.time() + 1,
