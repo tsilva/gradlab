@@ -178,6 +178,60 @@ def test_seek_records_compress_exact_array_bytes():
     np.testing.assert_array_equal(unpack_record(encoded)["frame"], frame)
 
 
+def test_forked_seek_timeline_keeps_written_and_pending_prefix(tmp_path):
+    import threading
+
+    from gradlab.play_trajectory import EpisodeRecording
+
+    blocked = threading.Event()
+    release = threading.Event()
+    writes = 0
+
+    def writer(root, data):
+        nonlocal writes
+        writes += 1
+        if writes > 1:
+            blocked.set()
+            assert release.wait(5)
+        EpisodeRecording._append(root, data)
+
+    def row(step, event):
+        return {
+            "step": step, "boundary": False, "classification": "faithful",
+            "presentation": {"events": [event]},
+        }
+
+    original = EpisodeRecording({"first_step": 1, "classification": "faithful"},
+                                root=tmp_path, write_record=writer, compress=True)
+    fork = None
+    try:
+        original._event_overview.limit = 2
+        original.append(row(1, "one"))
+        original.append(row(2, "two"))
+        assert blocked.wait(5)
+        assert original.status()["written"] == 1
+        for step, event in ((3, "discarded"), (4, "also-discarded")):
+            original.append(row(step, event))
+        fork = original.fork_prefix(2)
+        assert fork.status()["episode_id"] != original.status()["episode_id"]
+        assert fork.status()["written"] == fork.status()["last_step"] == 2
+        assert fork.transition(1) == original.transition(1)
+        assert fork.transition(2) == original.transition(2)
+        events = fork.event_overview()["points"]
+        assert {name for point in events for name in point["events"]} == {"one", "two"}
+        assert sum(point["count"] for point in events) == 2
+        with pytest.raises(ValueError, match="outside"):
+            fork.transition(3)
+        fork.append(row(3, "replacement"))
+        assert fork.transition(3)["presentation"]["events"] == ["replacement"]
+        assert original.transition(3)["presentation"]["events"] == ["discarded"]
+    finally:
+        release.set()
+        if fork is not None:
+            fork.close()
+        original.close()
+
+
 def test_back_purges_seek_and_recording_files(tmp_path):
     from gradlab.model_sources import ResolvedModelSource
     from gradlab.play_application import PlaybackHost
@@ -465,7 +519,11 @@ def test_episode_longer_than_live_history_retains_its_first_transition(tmp_path)
     from gradlab.play_trajectory_runner import TrajectoryPlaybackRunner
     from gradlab.play_engine import HISTORY_LIMIT
 
-    runner = live_runner(tmp_path, length=HISTORY_LIMIT + 5)
+    # Keep the unlimited-speed fixture within its buffer even on a slow writer.
+    # Storage backpressure has a separate test.
+    runner = live_runner(
+        tmp_path, length=HISTORY_LIMIT + 5, recording_options={"buffer_bytes": 96 * 1024**2}
+    )
     runner.target_fps = 0
     imported = None
     try:

@@ -90,9 +90,13 @@
         </div>
       </div>
       <div class="policy-decision-context-label">
-        Episode to cursor · steps 1–{data.history.lastStep}
-        · Policy n={data.history.policy.sampleCount}
-        · Env n={data.history.environment.sampleCount}
+        {#if data.history.status === "partial-history"}
+          Episode action frequencies require a complete timeline
+        {:else}
+          Episode to cursor · steps 1–{data.history.lastStep}
+          · Policy n={data.history.policy.sampleCount}
+          · Env n={data.history.environment.sampleCount}
+        {/if}
       </div>
       <div
         class="policy-decision-comparison"

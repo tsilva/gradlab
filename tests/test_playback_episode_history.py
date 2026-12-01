@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -14,6 +15,48 @@ from gradlab.play_trajectory import HEADER, INDEX, MAX_RECORD_BYTES
 from gradlab.play_engine import HISTORY_LIMIT
 from gradlab.play_web import PlaybackWebServer
 from tests.test_play_trajectory import command, live_runner, wait_step
+
+
+@pytest.mark.parametrize("failure_step", [2, 4])
+def test_run_to_failure_stops_on_life_loss_or_failed_boundary(tmp_path, monkeypatch, failure_step):
+    from gradlab.play_session import _PlaybackTransition
+
+    monkeypatch.setattr(
+        _PlaybackTransition,
+        "events",
+        property(lambda transition: ("life_loss",) if transition.step == 2 == failure_step else ()),
+    )
+    runner = live_runner(tmp_path, length=4, record=False)
+    try:
+        command(runner, "play_until_failure")
+        stopped = wait_step(runner, failure_step)
+        assert stopped["run_state"] == "paused"
+        assert stopped["session"]["awaiting_next_episode"] == (failure_step == 4)
+        assert stopped["status_message"].startswith("failure reached")
+    finally:
+        runner.stop()
+
+
+def test_paused_human_tap_steps_once_with_captured_buttons(tmp_path):
+    runner = live_runner(tmp_path, length=5, record=False)
+    received = []
+
+    def step_human(labels):
+        received.append(labels)
+        return replace(runner.session.step(deterministic=True), action_source="human", decision=None)
+
+    try:
+        runner.driver = "human"
+        runner.session.step_human = step_human
+        runner.update_input((), focused=True)  # The key was already released.
+        command(runner, "step", count=1, human_input=["right"])
+        stopped = wait_step(runner, 1)
+        assert stopped["run_state"] == "paused"
+        assert stopped["transition"]["action_source"] == "human"
+        assert runner.session.step_index == 1
+        assert received == [("right",)]
+    finally:
+        runner.stop()
 
 
 def test_completed_episode_retains_initial_state_and_rejects_replaced_recording(tmp_path):

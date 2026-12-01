@@ -58,6 +58,12 @@
       : ["training"],
   );
   let stopCondition = $derived(session.stop_condition || {});
+  let debug = $derived(session.debug || {});
+  let resetNoopMax = $derived<number | undefined>(debug.reset_noop_default);
+  let canResetWithNoops = $derived(
+    hasControl && !recording && !dataset && snapshot?.run_state === "paused" &&
+      (!session.awaiting_next_episode || session.can_start_next_episode),
+  );
   let activeStopError = $derived(
     String(stopCondition.source || "") === stopSource
       ? stopCondition.error || null
@@ -264,6 +270,34 @@
         disabled={!hasControl || recording || dataset}
       />
     </div>
+    {#if debug.reset_noops_available && !recording && !dataset}
+      <div class="playback-field">
+        <label for={`${idPrefix}-reset-noops`}>Debug reset no-op maximum</label>
+        <input
+          id={`${idPrefix}-reset-noops`}
+          type="number"
+          min="0"
+          max="1000"
+          step="1"
+          bind:value={resetNoopMax}
+          disabled={!canResetWithNoops}
+        />
+        <button
+          type="button"
+          disabled={!canResetWithNoops || resetNoopMax === undefined ||
+            resetNoopMax < 0 || resetNoopMax > 1000 || !Number.isInteger(resetNoopMax)}
+          onclick={() => services.command("reset_with_noops", { maximum: resetNoopMax, seed })}
+        >Reset with no-ops</button>
+        {#if debug.reset_noop_max != null}
+          <button
+            type="button"
+            disabled={!canResetWithNoops}
+            onclick={() => services.command("reset_with_noops", { maximum: null, seed })}
+          >Restore recorded reset</button>
+          <small>Active maximum {debug.reset_noop_max} · sampled {debug.reset_noop_count ?? "—"} frames</small>
+        {/if}
+      </div>
+    {/if}
     <div class="playback-field playback-sampling">
       <label for={`${idPrefix}-sampling`}>Next action selection</label>
       <select

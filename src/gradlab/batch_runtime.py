@@ -18,7 +18,9 @@ from gradlab.state_archive import (
     ArchiveCurriculumConfig,
     ArchiveSelection,
     RuntimeLaneState,
+    SNAPSHOT_CODECS,
     StateArchive,
+    TaskLaneState,
     normalize_archive_cell_config,
     normalize_state_archive_config,
 )
@@ -1125,6 +1127,65 @@ class BatchRuntime:
             raise ValueError("state archive mask must select at least one lane")
         return mask
 
+    @property
+    def supports_live_continuation(self) -> bool:
+        return bool(
+            self.num_envs == 1
+            and self.descriptor.live_snapshots_deterministic
+            and self.descriptor.snapshot_codec_id
+            and self.descriptor.snapshot_compatibility_id
+        )
+
+    def _runtime_lane_state(self, lane: int) -> RuntimeLaneState:
+        return RuntimeLaneState(
+            episode_index=int(self._episode_indices[lane]),
+            episode_return=float(self._episode_returns[lane]),
+            episode_length=int(self._episode_lengths[lane]),
+            episode_seed=self._episode_seeds[lane],
+            start_id=self._start_ids[lane],
+            start_origin=str(self._start_origins[lane]),
+        )
+
+    def capture_live_continuation(self) -> dict[str, Any]:
+        """Capture one initialized lane for local, same-environment debugging."""
+        if not self.supports_live_continuation or np.any(self._pending_reset_mask):
+            raise ValueError("the active lane cannot be captured for continuation")
+        mask = np.ones(1, dtype=bool)
+        codec = SNAPSHOT_CODECS.resolve(
+            self.descriptor.snapshot_codec_id, provider_id=self.descriptor.provider_id
+        )
+        payloads, _ = codec.capture(self.provider, mask)
+        task_state = self.kernel.capture_lane_states(mask)[0]
+        if payloads[0] is None or task_state is None:
+            raise ValueError("the active lane did not provide continuation state")
+        return {
+            "compatibility": self.descriptor.snapshot_compatibility_id,
+            "provider_state": np.frombuffer(payloads[0], dtype=np.uint8),
+            "task_state": task_state.to_dict(),
+            "runtime_state": self._runtime_lane_state(0).to_dict(),
+        }
+
+    def restore_live_continuation(self, point: Mapping[str, Any]) -> Any:
+        """Restore an internally captured continuation in an initialized lane."""
+        if (
+            not self.supports_live_continuation
+            or point["compatibility"] != self.descriptor.snapshot_compatibility_id
+            or np.any(self._pending_reset_mask)
+        ):
+            raise ValueError("the active environment is incompatible with the recorded state")
+        selected = np.ones(1, dtype=bool)
+        codec = SNAPSHOT_CODECS.resolve(
+            self.descriptor.snapshot_codec_id, provider_id=self.descriptor.provider_id
+        )
+        handles = codec.restore(self.provider, [point["provider_state"].tobytes()], selected)
+        return self._restore_snapshot_lanes(
+            selected,
+            handles,
+            [TaskLaneState.from_dict(point["task_state"])],
+            [RuntimeLaneState.from_dict(point["runtime_state"])],
+            origin="target",
+        )
+
     def capture_archive_entries(
         self,
         mask: np.ndarray,
@@ -1160,18 +1221,7 @@ class BatchRuntime:
             payload = payloads[lane_index]
             if payload is None:
                 raise ValueError(f"snapshot codec returned no payload for lane {lane_index}")
-            runtime_state = (
-                RuntimeLaneState(
-                    episode_index=int(self._episode_indices[lane_index]),
-                    episode_return=float(self._episode_returns[lane_index]),
-                    episode_length=int(self._episode_lengths[lane_index]),
-                    episode_seed=self._episode_seeds[lane_index],
-                    start_id=self._start_ids[lane_index],
-                    start_origin=str(self._start_origins[lane_index]),
-                )
-                if semantics == "continuation"
-                else None
-            )
+            runtime_state = self._runtime_lane_state(lane_index) if semantics == "continuation" else None
             entry = archive.create_entry(
                 payload=payload,
                 handle=handles[lane_index],
@@ -1219,6 +1269,27 @@ class BatchRuntime:
             handles[lane_index] = archive.live_handle(entry_id)
         if any(handles[int(lane)] is None for lane in np.flatnonzero(selected)):
             handles = list(archive.codec.restore(self.provider, payloads, selected))
+        continuation = [
+            entry if entry is not None and entry.restore_semantics == "continuation" else None
+            for entry in entries
+        ]
+        return self._restore_snapshot_lanes(
+            selected,
+            handles,
+            [entry.task_state if entry is not None else None for entry in continuation],
+            [entry.runtime_state if entry is not None else None for entry in continuation],
+            origin=origin,
+        )
+
+    def _restore_snapshot_lanes(
+        self,
+        selected: np.ndarray,
+        handles: Sequence[Any | None],
+        task_states: Sequence[TaskLaneState | None],
+        runtime_states: Sequence[RuntimeLaneState | None],
+        *,
+        origin: str,
+    ) -> Any:
         starts = list(self._start_ids)
         for lane in np.flatnonzero(selected):
             starts[int(lane)] = None
@@ -1231,24 +1302,12 @@ class BatchRuntime:
         if not isinstance(infos, Mapping):
             raise TypeError("archive restore infos must be columnar")
         self.kernel.on_reset(observations, infos, selected)
-        continuation_states = [None for _ in range(self.num_envs)]
-        for lane in np.flatnonzero(selected):
-            lane_index = int(lane)
-            entry = entries[lane_index]
-            assert entry is not None
-            if entry.restore_semantics == "continuation":
-                continuation_states[lane_index] = entry.task_state
         continuation_mask = np.asarray(
-            [
-                bool(selected[lane])
-                and entries[lane] is not None
-                and entries[lane].restore_semantics == "continuation"
-                for lane in range(self.num_envs)
-            ],
+            [bool(selected[lane]) and runtime_states[lane] is not None for lane in range(self.num_envs)],
             dtype=np.bool_,
         )
         if np.any(continuation_mask):
-            self.kernel.restore_lane_states(continuation_states, continuation_mask)
+            self.kernel.restore_lane_states(task_states, continuation_mask)
         encoded = self.kernel.encode_observations(observations)
         _copy_tree_lanes(
             self._observation_buffers[self._current_observation_buffer],
@@ -1258,12 +1317,9 @@ class BatchRuntime:
         info_columns = _InfoColumns(infos, self.num_envs)
         for lane in np.flatnonzero(selected):
             lane_index = int(lane)
-            entry = entries[lane_index]
-            assert entry is not None
             self.reset_infos[lane_index] = info_columns.lane(lane_index)
-            if entry.restore_semantics == "continuation":
-                state = entry.runtime_state
-                assert state is not None
+            state = runtime_states[lane_index]
+            if state is not None:
                 self._episode_indices[lane_index] = state.episode_index
                 self._episode_returns[lane_index] = state.episode_return
                 self._episode_lengths[lane_index] = state.episode_length

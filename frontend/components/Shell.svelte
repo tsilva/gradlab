@@ -495,6 +495,24 @@
         ></button
       >
       <button
+        id="timeline-run-to-failure"
+        class="quiet timeline-debug"
+        type="button"
+        hidden={!shellState.transport.runToFailureVisible}
+        disabled={shellState.transport.runToFailureDisabled}
+        title="Run the policy until a life is lost or an episode fails"
+      >Run to failure</button>
+      <button
+        id="timeline-take-control"
+        class="quiet timeline-debug"
+        type="button"
+        hidden={!shellState.transport.takeoverVisible}
+        disabled={shellState.transport.takeoverDisabled}
+        title={shellState.transport.handBack
+          ? "Keep this state and let the policy choose the next action"
+          : "Take control at the displayed frame and replace the steps after it"}
+      >{shellState.transport.handBack ? "Return to policy" : "Take control here"}</button>
+      <button
         id="playback-settings-toggle"
         class="quiet icon-only"
         type="button"

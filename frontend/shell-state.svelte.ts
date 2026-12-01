@@ -23,6 +23,11 @@ export const shellState = $state({
     icon: "player-play",
     resetDisabled: true,
     resetTitle: "",
+    runToFailureVisible: false,
+    runToFailureDisabled: true,
+    takeoverVisible: false,
+    takeoverDisabled: true,
+    handBack: false,
   },
   evidence: { text: "", title: "" },
   timeline: {

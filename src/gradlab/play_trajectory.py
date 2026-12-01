@@ -423,6 +423,68 @@ class EpisodeRecording:
             if self._retired and not self._pins:
                 shutil.rmtree(self.root, ignore_errors=True)
 
+    def fork_prefix(self, through_step: int) -> EpisodeRecording:
+        """Stage an editable prefix, leaving pinned readers on the original timeline."""
+        source = self.reserve_read()
+        fork = None
+        try:
+            metadata = source["metadata"]
+            count = through_step - metadata["first_step"] + 1
+            if not 0 <= count <= metadata.pop("transition_count"):
+                raise ValueError("step is outside the recorded episode")
+            written = min(count, source["written"])
+            pending = source["pending"][: count - written]
+            index_bytes = written * INDEX.size
+            data_bytes = 0
+            if written:
+                with (self.root / "records.idx").open("rb") as stream:
+                    stream.seek(index_bytes - INDEX.size)
+                    offset, size = INDEX.unpack(stream.read(INDEX.size))
+                    data_bytes = offset + size
+            fork = EpisodeRecording(
+                {**metadata, "classification": "counterfactual"},
+                root=self.root.parent,
+                buffer_bytes=self.buffer_bytes,
+                max_bytes=self.max_bytes,
+                write_record=self._write_record,
+                compress=self._compress,
+            )
+            size = data_bytes + index_bytes + sum(len(item) + INDEX.size for item in pending)
+            if size > shutil.disk_usage(fork.root).free:
+                raise OSError("Not enough space to preserve the steps before the edit.")
+            for name, length in (("records.idx", index_bytes), ("records.bin", data_bytes)):
+                with (self.root / name).open("rb") as stream, (fork.root / name).open("wb") as target:
+                    while length:
+                        chunk = stream.read(min(length, 1024**2))
+                        if not chunk:
+                            raise OSError("Recorded steps changed while creating the branch.")
+                        target.write(chunk)
+                        length -= len(chunk)
+            for item in pending:
+                self._append(fork.root, item)
+
+            def read_point(step):
+                row = self.transition(step)
+                return {
+                    "step": step,
+                    "boundary": row["boundary"],
+                    "events": (row.get("presentation") or {}).get("events", []),
+                }
+
+            with self._condition:
+                fork._event_overview = self._event_overview.fork_prefix(
+                    fork.metadata["episode_id"], through_step, read_point
+                )
+            fork._accepted = fork._written = count
+            fork._accepted_bytes = size
+            return fork
+        except BaseException:
+            if fork is not None:
+                fork.close()
+            raise
+        finally:
+            self.release_read()
+
     def reserve_prefix(self):
         with self._condition:
             cutoff = self._accepted

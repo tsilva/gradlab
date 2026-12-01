@@ -22,6 +22,7 @@ import { mountPlaybackSettings, mountSourceBrowser, mountContractViewer } from "
 import { CheckpointSelection } from "./checkpoint-selection.js";
 import {
   playbackSourceTitle,
+  selectedHumanEdit,
   statusMessageShouldToast,
   timelineProgress,
   transportPresentation,
@@ -81,6 +82,7 @@ const state = {
   attributionCommand: null,
   attributionPreference: { mode: "gradcam", interval: 1 },
   cnnCaptureCommand: null,
+  pendingPolicyPlay: null,
   hasControl: false,
   publicationAuthority: false,
   publicationCapability: null,
@@ -205,6 +207,7 @@ function updateConnection(label, kind = "") {
 function resetSession(epoch) {
   state.attributionCommand = null;
   state.cnnCaptureCommand = null;
+  state.pendingPolicyPlay = null;
   inspection.reset(epoch);
   chartHistory.updateContext({ epoch: inspection.view.sessionEpoch });
 }
@@ -350,6 +353,7 @@ function connect() {
   socket.addEventListener("close", (event) => {
     state.connected = false;
     state.hasControl = false;
+    state.pendingPolicyPlay = null;
     inspection.updateConnection({ connected: false, hasControl: false });
     state.publicationAuthority = false;
     state.publicationCapability = null;
@@ -430,6 +434,11 @@ function handleMessage(message) {
   }
   if (message.type === "command_result") {
     inspection.commandResult(message);
+    if (message.id === state.pendingPolicyPlay) {
+      state.pendingPolicyPlay = null;
+      if (message.ok) command("play", { strict_revision: true }, message.revision);
+      updateControlState();
+    }
     if (message.id === state.attributionCommand?.id) state.attributionCommand = null;
     if (message.id === state.cnnCaptureCommand?.id) state.cnnCaptureCommand = null;
     checkpointSelection.receive(message);
@@ -697,7 +706,7 @@ function send(value) {
   if (state.socket?.readyState === WebSocket.OPEN) state.socket.send(JSON.stringify(value));
 }
 
-function command(name, payload = {}) {
+function command(name, payload = {}, expectedRevision = inspection.view.liveSnapshot?.revision ?? null) {
   if (!state.hasControl) {
     showToast("This window is an observer. Choose Control here first.", true);
     return null;
@@ -709,7 +718,7 @@ function command(name, payload = {}) {
     id,
     name,
     payload,
-    expected_revision: inspection.view.liveSnapshot?.revision ?? null,
+    expected_revision: expectedRevision,
   });
   return id;
 }
@@ -774,24 +783,50 @@ function syncCnnCaptureToPanel() {
 }
 
 function updateTimelinePlaybackControl() {
-  const session = inspection.view.liveSnapshot?.session || inspection.view.snapshot?.session || {};
+  const live = inspection.view.liveSnapshot;
+  const session = live?.session || inspection.view.snapshot?.session || {};
   const presentation = transportPresentation({
     running: inspection.view.running,
     replaying: inspection.view.replayingInspection,
     independentInference: hasIndependentInference(inspection.view.liveSnapshot),
     hasControl: state.hasControl,
+    resumePolicy: canHandBackOnPlay(live),
     canReplay: inspection.view.canReplay || Boolean(inspection.view.liveSnapshot?.trajectory?.imported && session.awaiting_next_episode),
     session,
     recording: (inspection.view.liveSnapshot?.mode || inspection.view.snapshot?.mode) === "recording"
       || Boolean(inspection.view.liveSnapshot?.trajectory?.enabled && session.awaiting_next_episode),
   });
   Object.assign(shellState.transport, presentation);
+  if (state.pendingPolicyPlay !== null) shellState.transport.disabled = true;
   const mode = inspection.view.liveSnapshot?.mode || inspection.view.snapshot?.mode;
   const canReset = state.hasControl && !["recording", "dataset", "trajectory"].includes(mode)
     && (!session.awaiting_next_episode || session.can_start_next_episode);
   shellState.transport.resetDisabled = !canReset;
   shellState.transport.resetTitle = !state.hasControl ? "Another window has control"
     : canReset ? "Reset to the selected seed and pause" : "The configured episode limit has been reached";
+  const debug = session.debug;
+  const paused = live?.run_state === "paused";
+  const human = live?.driver === "human";
+  const handBack = human && selectedHumanEdit(inspection.view) === null;
+  const selected = inspection.view.snapshot;
+  const step = selected?.transition?.step ?? selected?.session?.step;
+  const canTakeover = debug?.rewind_available && Number.isInteger(step)
+    && step >= debug.first_step && step <= debug.last_step
+    && inspection.view.seekingStep === null;
+  Object.assign(shellState.transport, {
+    handBack,
+    runToFailureVisible: Boolean(debug && !human),
+    runToFailureDisabled: !state.hasControl || !paused
+      || (session.awaiting_next_episode && (!session.can_start_next_episode || live?.trajectory?.enabled)),
+    takeoverVisible: Boolean(debug?.rewind_available || (debug && human)),
+    takeoverDisabled: !state.hasControl || !paused || inspection.view.seekingStep !== null
+      || (!handBack && !canTakeover),
+  });
+}
+
+function canHandBackOnPlay(snapshot) {
+  return snapshot?.driver === "human"
+    && Number.isInteger(snapshot.session?.debug?.branch_step);
 }
 
 function updateControlState() {
@@ -813,7 +848,8 @@ function renderPlaybackEvidenceStatus(snapshot) {
     shellState.evidence.text = "";
     return;
   }
-  const report = episodeReport(snapshot);
+  const live = inspection.view.liveSnapshot;
+  const report = episodeReport(Number.isInteger(live?.session?.debug?.branch_step) ? live : snapshot);
   const warning = /not evidence|differ|incomparable/i.test(`${report.semantics} ${report.disclaimer}`);
   shellState.evidence.text = warning ? report.semantics : "";
   shellState.evidence.title = warning ? report.disclaimer : "";
@@ -1552,11 +1588,37 @@ function bindTimeline() {
   markerResizeObserver.observe(scrubber);
   $("#timeline-playback-toggle").addEventListener("click", (event) => {
     const action = event.currentTarget.dataset.action;
+    const live = inspection.view.liveSnapshot;
     if (action === "pause") {
       inspection.pause();
+    } else if (canHandBackOnPlay(live)) {
+      if (state.pendingPolicyPlay !== null || live.session.awaiting_next_episode) return;
+      inspection.returnToLive();
+      state.pendingPolicyPlay = command("return_to_policy");
+      updateControlState();
     } else {
+      if (live?.driver === "human")
+        $(".game-frame canvas")?.focus({ preventScroll: true });
       inspection.play();
     }
+  });
+  $("#timeline-run-to-failure").addEventListener("click", () => {
+    inspection.returnToLive();
+    command("play_until_failure");
+  });
+  $("#timeline-take-control").addEventListener("click", () => {
+    const live = inspection.view.liveSnapshot;
+    if (live?.driver === "human" && selectedHumanEdit(inspection.view) === null) {
+      inspection.returnToLive();
+      command("return_to_policy");
+      return;
+    }
+    const selected = inspection.view.snapshot;
+    command("take_control", {
+      step: selected?.transition?.step ?? selected?.session?.step,
+      episode_id: live?.trajectory?.episode_id,
+    });
+    $(".game-frame canvas")?.focus({ preventScroll: true });
   });
   $("#timeline-reset").addEventListener("click", () => {
     const options = playbackSettings?.episodeOptions() || {};

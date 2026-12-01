@@ -52,3 +52,17 @@ class EventOverview:
             "through_step": self.through_step,
             "points": deepcopy(list(self.buckets.values())),
         }
+
+    def fork_prefix(self, episode_id, through_step, read_point):
+        prefix = EventOverview(episode_id, self.limit)
+        prefix.width = self.width
+        for point in self.buckets.values():
+            if point["last_step"] <= through_step:
+                prefix._merge(point)
+            elif point["step"] <= through_step:
+                # This bucket straddles the edit. Read its retained transitions
+                # to rebuild the event counts without including the discarded tail.
+                for step in range(point["step"], through_step + 1):
+                    prefix.append(read_point(step))
+        prefix.through_step = through_step
+        return prefix

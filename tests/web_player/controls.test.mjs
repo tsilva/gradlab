@@ -86,6 +86,16 @@ test("one contextual transport uses Play for every live paused state", () => {
   assert.match(exhausted.reason, /limit/);
 });
 
+test("Play resumes the policy from the live human branch even behind the cursor", () => {
+  const pausedBranch = { hasControl: true, canReplay: true, resumePolicy: true };
+  assert.equal(transportPresentation(pausedBranch).action, "play");
+  assert.match(transportPresentation(pausedBranch).reason, /live game state/);
+  assert.equal(transportPresentation({
+    ...pausedBranch,
+    session: { awaiting_next_episode: true, can_start_next_episode: true },
+  }).disabled, true);
+});
+
 test("episode completion uses the player controls instead of a toast", () => {
   assert.equal(statusMessageShouldToast({ status_message: "Paused" }), true);
   assert.equal(statusMessageShouldToast({

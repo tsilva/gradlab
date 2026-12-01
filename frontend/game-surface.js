@@ -1,4 +1,5 @@
 import { createRenderSpeed } from "../src/gradlab/web_player/panels/render-speed.js";
+import { selectedHumanEdit } from "../src/gradlab/web_player/player-presentation.js";
 import {
   gameFramePhase,
   gameFrameBoundaryKind,
@@ -6,6 +7,13 @@ import {
   gameFrameTerminationTone,
 } from "../src/gradlab/web_player/panels/game.js";
 const FRAME_GAME = 1;
+
+function canStepHumanBranch(snapshot) {
+  return snapshot?.driver === "human"
+    && snapshot.run_state === "paused"
+    && Number.isInteger(snapshot.session?.debug?.branch_step);
+}
+
 export function createGameSurface(
   element,
   services,
@@ -85,7 +93,7 @@ export function createGameSurface(
     )
       return;
     const state = services.getState();
-    if (state.hasControl && state.snapshot?.driver === "human") return;
+    if (state.hasControl && state.liveSnapshot?.driver === "human") return;
     const scrubber = document.querySelector("#timeline-scrubber");
     if (!scrubber || scrubber.disabled) return;
     event.preventDefault();
@@ -98,11 +106,26 @@ export function createGameSurface(
   });
   canvas.addEventListener("blur", loseFocus);
   canvas.addEventListener("keydown", (event) => {
+    const state = services.getState();
+    const live = state.liveSnapshot;
+    const period = event.code === "Period";
     const label = mapping.get(event.key);
-    if (!label) return;
+    if (!label && !(period && live?.driver === "human")) return;
     event.preventDefault();
-    pressed.add(label);
+    if (label) pressed.add(label);
     publish(true);
+    if (!state.hasControl || event.repeat || state.seekingStep != null) return;
+    const fromStep = selectedHumanEdit(state);
+    if (state.inspectionSequence != null && fromStep === null) return;
+    if (canStepHumanBranch(live) && (fromStep !== null || !live.session.awaiting_next_episode)) {
+      services.command("step", {
+        count: 1,
+        human_input: [...pressed],
+        ...(fromStep === null ? {} : { from_step: fromStep, episode_id: live.trajectory.episode_id }),
+      });
+    } else if (period && live?.driver === "human" && live.run_state === "paused") {
+      services.command("step", { count: 1 });
+    }
   });
   canvas.addEventListener("keyup", (event) => {
     const label = mapping.get(event.key);
@@ -119,7 +142,7 @@ export function createGameSurface(
   });
   const keepalive = setInterval(() => {
     const state = services.getState();
-    if (focused && state.hasControl && state.snapshot?.driver === "human")
+    if (focused && state.hasControl && state.liveSnapshot?.driver === "human")
       publish(true);
   }, 50);
 

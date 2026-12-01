@@ -32,7 +32,7 @@
       messages.push(
         `Action semantics unavailable: ${semantics.reason || "the provider did not declare them"}.`,
       );
-    if (available && comparison)
+    if (available && comparison && comparison.history.status !== "partial-history")
       messages.push(`Episode to cursor · steps 1–${comparison.history.lastStep} · Policy n=${comparison.history.policy.sampleCount} · Env n=${comparison.history.environment.sampleCount}`);
     if (available && comparison)
       for (const state of [comparison.history, comparison.step])

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { createGameSurface } from "../game-surface.js";
+  import { selectedHumanEdit } from "../../src/gradlab/web_player/player-presentation.js";
   let { definition, services } = $props();
   let element: HTMLElement;
   let speed = $state({ value: "— FPS", path: "", title: "" });
@@ -12,6 +13,7 @@
   });
   let rgbEnabled = $state(true),
     hasControl = $state(false);
+  let humanHint = $state("");
   let recordingAvailable = $state(false),
     recordingEnabled = $state(false);
   let recordingLabel = $derived(
@@ -45,6 +47,16 @@
     recordingAvailable = Boolean(trajectory.available) && !trajectory.imported;
     recordingEnabled = Boolean(trajectory.enabled);
     hasControl = Boolean(state.hasControl);
+    const live = state.liveSnapshot;
+    const editStep = selectedHumanEdit(state);
+    humanHint = hasControl && live?.run_state === "paused" && editStep !== null
+      ? `Tap a game key to edit from step ${editStep}.`
+      : hasControl && live?.driver === "human" &&
+      live.run_state === "paused" && !live.session?.awaiting_next_episode
+      ? Number.isInteger(live.session?.debug?.branch_step)
+        ? "Tap a game key to step. Press Play to resume the policy."
+        : "Press . to step once, or Play for continuous control."
+      : "";
   };
   export const prepareFrame = (
     ...args: Parameters<typeof surface.prepareFrame>
@@ -68,7 +80,7 @@
           id="game-canvas"
           tabindex="0"
           hidden={!rgbEnabled}
-          aria-label={`${frame.phase}.${frame.boundaryKind ? ` ${frame.boundaryKind}.` : ""}${frame.detail ? ` ${frame.detail}.` : ""} Focus for human controls: arrows move, Z is B, X is A, Enter is Start, and Shift is Select.`}
+          aria-label={`${frame.phase}.${frame.boundaryKind ? ` ${frame.boundaryKind}.` : ""}${frame.detail ? ` ${frame.detail}.` : ""} Human controls. Arrows move. Z is B, X is A, Enter is Start, Shift is Select, and period steps once while paused.`}
         ></canvas>
       </div>
       <div id="game-empty" class="game-empty empty-state">
@@ -95,6 +107,9 @@
       >
         {frame.detail}
       </div>
+      {#if humanHint}
+        <div class="game-frame-phase">{humanHint}</div>
+      {/if}
     </div>
     <div class="game-overlay-tools">
       <div class="game-actions panel-actions">

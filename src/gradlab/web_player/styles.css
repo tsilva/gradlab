@@ -2293,6 +2293,7 @@ td:last-child { font-family: var(--font-family-mono); text-align: right; }
 .timeline-actions { display: flex; align-items: center; justify-content: flex-end; gap: .35rem; width: 8rem; }
 .timeline-actions button { width: 2.25rem; min-width: 2.25rem; height: 2.25rem; padding: .48rem; }
 .timeline-actions button .icon { width: 1.12rem; height: 1.12rem; }
+.timeline-actions .timeline-debug { width: auto; min-width: 0; padding-inline: .55rem; white-space: nowrap; }
 .game-timeline-docked .timeline-track { grid-template-columns: minmax(0, 1fr) auto; }
 .game-timeline-docked .timeline-actions { width: auto; }
 #timeline-playback-toggle[data-action="play"]:not(:disabled),
@@ -2798,8 +2799,8 @@ body.recording #timeline { opacity: .72; }
   body[data-workspace-view="all"] .dashboard > .grid-stack-item[data-panel="reward-analysis"] { order: 10; }
   body[data-workspace-view="all"] .dashboard > .grid-stack-item[data-panel="attribution"] { order: 11; }
   body[data-workspace-view="all"] .dashboard > .grid-stack-item[data-panel="cnn"] { order: 12; }
-  .timeline-track { grid-template-columns: minmax(0, 1fr); }
-  .timeline-actions { width: 100%; }
+  .timeline-track, .game-timeline-docked .timeline-track { grid-template-columns: minmax(0, 1fr); }
+  .timeline-actions { width: 100%; flex-wrap: wrap; }
   .panel-editor-block { grid-template-columns: 1fr; }
   .source-browser { padding: .85rem .65rem; }
   .source-head { align-items: flex-start; }

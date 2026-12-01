@@ -6,7 +6,8 @@ import argparse
 import os
 from collections import deque
 from collections.abc import Mapping
-from copy import deepcopy
+from copy import copy, deepcopy
+from functools import cached_property
 from dataclasses import dataclass, replace
 
 from gradlab.local_paths import configure_matplotlib_cache
@@ -70,7 +71,7 @@ from gradlab.play_termination import (
     termination_condition_payload,
     with_enabled_termination_conditions,
 )
-from gradlab.env_registry import environment_spec
+from gradlab.env_registry import environment_spec, resolve_env_provider
 
 
 from gradlab.play_args import (
@@ -531,6 +532,7 @@ class _PlaybackSession:
         self.max_x_pos = 0
         self.interactive = False
         self.last_transition: _PlaybackTransition | None = None
+        self.reset_noop_count: int | None = None
 
     def _refresh_action_contract(self) -> None:
         runtime = getattr(self.env, "runtime", None)
@@ -667,6 +669,8 @@ class _PlaybackSession:
         reset_policy_state(self.model)
         reset_info = dict(self.env.reset_infos[0])
         self._set_initial_conditioning(reset_info)
+        noop_count = reset_info.get("noop_reset_count")
+        self.reset_noop_count = None if noop_count is None else int(noop_count)
         self.active_seed = seed
         self.episode = episode
         self.step_index = 0
@@ -725,6 +729,113 @@ class _PlaybackSession:
             self.episode += 1
         active_seed = self.active_seed if seed is None else seed
         self.restart(active_seed, reset_episode_index=False)
+
+    @cached_property
+    def reset_noop_argument(self) -> str | None:
+        provider_id = getattr(self.config, "env_provider", None)
+        if provider_id is None:
+            return None
+        contract = resolve_env_provider(provider_id).constructor_contract
+        if contract is None:
+            return None
+        return next(
+            (key for key in ("noop_reset_max", "noop_max") if key in contract.explicit_env_args),
+            None,
+        )
+
+    @property
+    def can_rewind(self) -> bool:
+        runtime = getattr(self.env, "runtime", None)
+        algorithm = getattr(getattr(self.policy_runtime, "capabilities", None), "algorithm_id", None)
+        return bool(
+            self.env_factory is not None
+            and getattr(runtime, "supports_live_continuation", False)
+            and algorithm in {"ppo", "a2c", "distill"}
+            and not getattr(self.model, "use_sde", False)
+            and str(getattr(self.model, "device", "cpu")) == "cpu"
+        )
+
+    def capture_rewind_point(self) -> dict:
+        return {
+            "environment": self.env.runtime.capture_live_continuation(),
+            "step": self.step_index,
+            "episode": self.episode,
+            "seed": self.active_seed,
+            "reset_noop_count": self.reset_noop_count,
+            "max_x_pos": self.max_x_pos,
+            "task_state": self.active_task_state,
+            "info_value": self.active_info_value,
+        }
+
+    def replacement(self, config, seed: int) -> _PlaybackSession:
+        """Create a staged environment with the same loaded Policy."""
+        if self.env_factory is None:
+            raise ValueError("this playback session cannot create another environment")
+        from gradlab.action_contract import assert_action_contract_compatible
+        from gradlab.policy_execution import verify_policy_execution_contract
+
+        candidate = copy(self)
+        candidate.config = config
+        candidate.env = self.env_factory(config, seed)
+        try:
+            candidate._refresh_action_contract()
+            assert_action_contract_compatible(self.action_contract, candidate.action_contract)
+            verify_policy_execution_contract(self.model, candidate.env)
+        except BaseException:
+            candidate.env.close()
+            raise
+        return candidate
+
+    def rewind(
+        self, point: Mapping, actions, rng_state: np.ndarray, *, expected_frame=None
+    ) -> _PlaybackSession:
+        """Stage exact environment replay and commit the Policy RNG only on success."""
+        if not self.can_rewind:
+            raise ValueError("this playback session cannot rewind live state")
+        seed = self.initial_seed if point["seed"] is None else int(point["seed"])
+        previous_rng = torch.get_rng_state()
+        candidate = None
+        try:
+            candidate = self.replacement(self.config, seed)
+            candidate.env.seed(seed)
+            candidate.env.reset()
+            candidate.policy_obs = candidate.env.runtime.restore_live_continuation(
+                point["environment"]
+            )
+            candidate.step_index = point["step"]
+            candidate.episode = point["episode"]
+            candidate.active_seed = point["seed"]
+            candidate.reset_noop_count = point["reset_noop_count"]
+            candidate.total_reward = point["environment"]["runtime_state"]["episode_return"]
+            candidate.max_x_pos = point["max_x_pos"]
+            candidate.active_task_state = point["task_state"]
+            candidate.active_info_value = point["info_value"]
+            candidate.current_frame = optional_vector_env_frame(candidate.env)
+            candidate.frames = optional_fast_env_frames(candidate.policy_obs)
+            candidate.processing_features = frozenset()
+            candidate.trajectory_recording = False
+            candidate.trajectory_seeking = False
+            for action in actions:
+                transition = candidate._advance(
+                    decision=None, executed_action=action, action_source="replay"
+                )
+                if transition.boundary:
+                    raise ValueError("the replay reached an episode boundary before the selected step")
+            candidate.processing_features = self.processing_features
+            candidate.sequence = self.sequence + 1
+            candidate.interactive = True
+            candidate.last_transition = None
+            if expected_frame is not None and not np.array_equal(
+                candidate.current_frame, expected_frame
+            ):
+                raise ValueError("the restored frame differs from the selected recording")
+            torch.set_rng_state(torch.from_numpy(rng_state.copy()))
+        except BaseException:
+            torch.set_rng_state(previous_rng)
+            if candidate is not None:
+                candidate.env.close()
+            raise
+        return candidate
 
     @property
     def policy_capabilities(self) -> dict[str, object]:
@@ -1282,6 +1393,8 @@ class _PlaybackSession:
         self.last_transition = transition
         if boundary:
             reset_policy_state(self.model, [True])
+            noop_count = next_conditioning_info.get("noop_reset_count")
+            self.reset_noop_count = None if noop_count is None else int(noop_count)
             self.episode += 1
             self.step_index = 0
             self.total_reward = 0.0

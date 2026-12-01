@@ -13,6 +13,7 @@ import numpy as np
 
 from gradlab.batch_runtime import BatchRuntime, ProviderDescriptor, SignalSpec
 from gradlab.env import _state_archive_preflight_child
+from gradlab.play_trajectory import pack_record, unpack_record
 from gradlab.state_archive import (
     ArchiveCellConfig,
     ArchiveCellDetector,
@@ -146,6 +147,43 @@ class PortableBreakoutProvider:
     def close(self) -> None:
         return None
 
+
+def test_live_continuation_restores_into_a_separate_runtime():
+    def make_runtime():
+        provider = PortableBreakoutProvider(num_envs=1)
+        descriptor = ProviderDescriptor(
+            provider_id="env-breakoutatari2600-turbo-native",
+            native_observation_space=provider.single_observation_space,
+            native_action_space=provider.single_action_space,
+            signal_schema={"score": SignalSpec("score", np.int64)},
+            start_catalog=("Start",),
+            supports_live_snapshots=True,
+            live_snapshots_deterministic=True,
+            snapshot_codec_id="breakout-turbo-env.state-v1",
+            snapshot_compatibility_id="test-environment-v1",
+        )
+        kernel = IdentityTaskDefinition(signals={"score": "score"}).bind(descriptor, 1)
+        runtime = BatchRuntime(provider, descriptor, kernel, run_seed=17)
+        runtime.reset(seed=17)
+        return runtime
+
+    source, restored = make_runtime(), make_runtime()
+    try:
+        action = np.asarray([1])
+        first = source.step(action).observations.copy()
+        recorded = unpack_record(pack_record({"point": source.capture_live_continuation()}))
+        np.testing.assert_array_equal(first, restored.restore_live_continuation(recorded["point"]))
+
+        expected = source.step(action)
+        actual = restored.step(action)
+        np.testing.assert_array_equal(expected.observations, actual.observations)
+        np.testing.assert_array_equal(expected.rewards, actual.rewards)
+        assert source.capture_live_continuation()["runtime_state"] == (
+            restored.capture_live_continuation()["runtime_state"]
+        )
+    finally:
+        restored.close()
+        source.close()
 
 class StateArchiveTests(unittest.TestCase):
     def test_provider_preflight_closes_runtime_before_temporary_archive_cleanup(

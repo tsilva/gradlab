@@ -19,11 +19,12 @@ import threading
 import time
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 from PIL import Image
 
 from gradlab.action_contract import action_contract_payload
@@ -47,6 +48,8 @@ from gradlab.seeds import validate_playback_seed
 
 PROTOCOL_VERSION = 9
 HISTORY_LIMIT = 4096
+REWIND_SNAPSHOT_INTERVAL = 64
+DEBUG_RESET_NOOP_MAX = 30
 COMMAND_QUEUE_LIMIT = 64
 FRAME_ENCODER_QUEUE_LIMIT = 64
 INSPECTION_FRAME_WAIT_SECONDS = 2.0
@@ -993,6 +996,16 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
         self.environment_id = _session_environment_id(session, args)
         self.value_discount = _value_discount_factor(getattr(session, "model", None))
         self.contract_details = dict(contract_details or {})
+        self._recorded_contract = dict(self.contract_details)
+        self._recorded_config = session.config
+        self._recorded_config_text = self.config_text
+        self._episode_noop_count = getattr(session, "reset_noop_count", None)
+        self._reset_noop_override: int | None = None
+        self._rewind_origin: dict[str, Any] | None = None
+        self._rewind_rng: np.ndarray | None = None
+        self._rewind_error: str | None = None
+        self._branch_step: int | None = None
+        self._until_failure = False
         self.value_contract = dict(value_contract) if isinstance(value_contract, Mapping) else None
         resolved_capture_context = dict(capture_context or {})
         resolved_capture_context["expected_sampling_mode"] = self.sampling_mode
@@ -1032,6 +1045,10 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             previous = self.recording
             self.seek_recording = None
             self.recording = None
+            self._rewind_origin = None
+            self._rewind_rng = None
+            self._rewind_error = None
+            self._episode_noop_count = getattr(self.session, "reset_noop_count", None)
             if previous_seek is not None:
                 previous_seek.close()
             if previous is not None:
@@ -1040,6 +1057,12 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             self.session.trajectory_recording = self.recording_enabled
             if self._checkpoint_root is None:
                 return
+            if getattr(self.session, "can_rewind", False) is True:
+                try:
+                    self._rewind_origin = self.session.capture_rewind_point()
+                    self._rewind_rng = torch.get_rng_state().numpy()
+                except (OSError, RuntimeError, ValueError) as exc:
+                    self._rewind_error = str(exc)
             self.seek_recording = EpisodeRecording(self._recording_metadata(), compress=True)
             if self.recording_enabled:
                 self._begin_full_recording()
@@ -1055,6 +1078,18 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
         snapshot = self._snapshot_payload(None)
         snapshot["session"]["config"] = yaml.safe_dump(config, sort_keys=False)
         reasons = self._critic_comparison_reasons()
+        contract = self._active_contract()
+        execution = self._trajectory_execution
+        if execution and (self._branch_step is not None or self._reset_noop_override is not None):
+            execution = {
+                **execution,
+                "contract_mode": contract["mode"],
+                "environment_hash": contract.get(
+                    "policy_environment_hash", execution.get("environment_hash")
+                ),
+                "overrides": list(contract.get("requested_policy_override_paths", ())),
+                "seed": self.session.active_seed,
+            }
         snapshot["session"]["critic_comparison"] = {
             "available": not reasons,
             "reasons": reasons,
@@ -1066,8 +1101,8 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             "seed": self.session.active_seed,
             "classification": self._recording_classification(),
             "resolved_environment": config,
-            "contract": portable_metadata(self.contract_details),
-            "execution": self._trajectory_execution,
+            "contract": portable_metadata(contract),
+            "execution": execution,
             "discount": self.value_discount,
             "discount_semantics": "per policy decision; termination stops return, truncation requires recorded bootstrap",
             "initial_snapshot": portable_metadata(snapshot),
@@ -1275,7 +1310,7 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             return
         from dataclasses import fields
 
-        inspection_snapshot = self._snapshot_payload(transition, current=full)
+        inspection_snapshot = self._snapshot_payload(transition, current=full, include_debug=False)
         inspection_snapshot["sequence"] = transition.sequence
         inspection_snapshot["session"].update(
             episode=transition.episode,
@@ -1289,6 +1324,17 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             )
         if transition.cnn_inspection is not None:
             inspection_images[str(FRAME_CNN_INSPECTION)] = transition.cnn_inspection.atlas
+        rewind = None
+        if self._rewind_origin is not None and not self._rewind_error and not transition.boundary:
+            rewind = {
+                "action": np.asarray(transition.executed_action).tolist(),
+                "rng": torch.get_rng_state().numpy(),
+            }
+            if (transition.step - self._rewind_origin["step"]) % REWIND_SNAPSHOT_INTERVAL == 0:
+                try:
+                    rewind["point"] = self.session.capture_rewind_point()
+                except (OSError, RuntimeError, ValueError) as exc:
+                    self._rewind_error = str(exc)
         self.seek_recording.append(
             {
                 "step": transition.step,
@@ -1301,6 +1347,7 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                 else None,
                 "observation_frames": transition.before_frames,
                 "presentation": {"events": full.get("events", [])},
+                **({"rewind": rewind} if rewind is not None else {}),
             }
         )
         if not self.recording_enabled or self.recording is None:
@@ -1398,8 +1445,11 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
     def _begin_capture(self) -> None:
         if not self.capture.enabled:
             return
-        if self.driver != "policy":
+        if self.driver != "policy" or self._branch_step is not None:
             self.capture.abort("human-driven episodes are not publishable")
+            return
+        if self._reset_noop_override is not None:
+            self.capture.abort("debug reset no-ops differ from faithful playback")
             return
         active_config = getattr(self.session, "config", None)
         base_config = getattr(self.session, "termination_base_config", active_config)
@@ -1462,7 +1512,7 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                 or not np.isclose(self.value_discount, float(expected_discount))
             ):
                 reasons.append("loaded model discount differs from training")
-        if self.driver != "policy":
+        if self.driver != "policy" or getattr(self.session, "interactive", False):
             reasons.append("human-driven trajectories are not on-policy")
         expected_selection = (
             str(self.value_contract.get("action_sampling") or "stochastic")
@@ -1524,11 +1574,185 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             self._input_focused = False
             self._input_updated_at = 0.0
 
+    def _active_contract(self) -> dict[str, Any]:
+        if self._branch_step is None:
+            return dict(self.contract_details)
+        return {
+            **self.contract_details,
+            "mode": "counterfactual",
+            "matches_training": False,
+            "comparison_reasons": [
+                *self.contract_details.get("comparison_reasons", ()),
+                "human takeover branched from a recorded step",
+            ],
+        }
+
+    def _debug_status(self, recording: Mapping[str, Any]) -> dict[str, Any]:
+        noop_key = getattr(self.session, "reset_noop_argument", None)
+        origin = self._rewind_origin
+        supported = bool(origin is not None and not self._rewind_error and recording.get("episode_id"))
+        return {
+            "rewind_available": supported,
+            "rewind_error": self._rewind_error,
+            "first_step": None if origin is None else origin["step"],
+            "last_step": (
+                recording["last_step"] - int(recording["complete"])
+                if supported else None
+            ),
+            "branch_step": self._branch_step,
+            "reset_noops_available": noop_key is not None,
+            "reset_noop_default": DEBUG_RESET_NOOP_MAX,
+            "reset_noop_max": self._reset_noop_override,
+            "reset_noop_count": self._episode_noop_count,
+        }
+
+    def _replace_debug_session(self, session: _PlaybackSession) -> None:
+        previous = self.session
+        self.session = session
+        previous.env.close()
+        self.clear_input()
+        self.awaiting_next_episode = False
+        self.remaining_steps = 0
+        self.continue_target = None
+        self._until_failure = False
+        self.stop_conditions.reset()
+
+    def _take_control(self, step: object, episode_id: object) -> None:
+        if self.run_state != "paused":
+            raise ValueError("pause playback before taking control")
+        recording = self.seek_recording
+        if recording is None or recording.metadata["episode_id"] != episode_id:
+            raise ValueError("the selected recording has been replaced")
+        status = self._debug_status(recording.status())
+        origin = self._rewind_origin
+        if (
+            not status["rewind_available"] or origin is None
+            or type(step) is not int or not origin["step"] <= step <= status["last_step"]
+        ):
+            raise ValueError("select a retained live step before the episode ended")
+        base = origin["step"]
+        checkpoint = base + (step - base) // REWIND_SNAPSHOT_INTERVAL * REWIND_SNAPSHOT_INTERVAL
+        selected = recording.transition(step) if step > base else None
+        point = origin if checkpoint == base else recording.transition(checkpoint)["rewind"]["point"]
+        actions = [
+            recording.transition(index)["rewind"]["action"]
+            for index in range(checkpoint + 1, step + 1)
+        ]
+        rng = selected["rewind"]["rng"] if selected is not None else self._rewind_rng
+        prefix = recording.fork_prefix(step)
+        try:
+            candidate = self.session.rewind(
+                point, actions, rng,
+                expected_frame=None if selected is None else selected["after_image"],
+            )
+        except BaseException:
+            prefix.close()
+            raise
+        with self._trajectory_lock, self._diagnostic_lock:
+            self.driver = "human"
+            self._branch_step = step
+            self.capture.abort("human takeover changed the playback trajectory")
+            self._replace_debug_session(candidate)
+            candidate.trajectory_seeking = True
+            candidate.trajectory_recording = self.recording_enabled
+            self.seek_recording = prefix
+            self._inspection_history = None
+            retained = [
+                point for point in self.history
+                if point["episode"] == candidate.episode and point["step"] <= step
+            ]
+            self.history.clear()
+            self.history.extend(retained)
+            snapshot = selected["inspection_snapshot"] if selected is not None else {}
+            self.episode_rewards.value = snapshot.get("episode_rewards")
+            self.episode_actions.value = snapshot.get("episode_actions")
+            with self._snapshot_lock:
+                initial = self._episode_start_snapshot
+                if initial.get("trajectory", {}).get("episode_id") == episode_id:
+                    self._episode_start_snapshot = {
+                        **initial,
+                        "trajectory": {**initial["trajectory"], "episode_id": prefix.metadata["episode_id"]},
+                    }
+            if self.recording_enabled:
+                self._begin_full_recording()
+        recording.close()
+        self._set_state("paused", message=f"human control at step {step} · tap a game key to step")
+
+    def _reset_with_noops(self, maximum: object, seed: int | None) -> None:
+        if self.run_state != "paused":
+            raise ValueError("pause playback before changing reset no-ops")
+        key = self.session.reset_noop_argument
+        if key is None:
+            raise ValueError("this environment has no reset no-op setting")
+        if maximum is not None and (type(maximum) is not int or not 0 <= maximum <= 1000):
+            raise ValueError("reset no-op maximum must be an integer from 0 to 1000")
+        if self.awaiting_next_episode and not self._can_start_next_episode():
+            raise ValueError(f"episode limit reached ({self.boundaries})")
+        env_args = dict(self.session.config.env_args)
+        if maximum is not None:
+            env_args[key] = maximum
+        elif key in self._recorded_config.env_args:
+            env_args[key] = self._recorded_config.env_args[key]
+        else:
+            env_args.pop(key, None)
+        config = replace(self.session.config, env_args=env_args)
+        contract = dict(self._recorded_contract)
+        if maximum is not None:
+            from gradlab.env_identity import policy_environment_hash
+            from gradlab.env_metadata import env_config_metadata
+
+            contract.update(
+                mode="counterfactual", matches_training=False,
+                policy_environment_hash=policy_environment_hash(env_config_metadata(config)),
+                comparison_reasons=[
+                    *contract.get("comparison_reasons", ()),
+                    f"reset no-op maximum overridden to {maximum}",
+                ],
+                requested_policy_override_paths=[
+                    *contract.get("requested_policy_override_paths", ()), f"/env_args/{key}"
+                ],
+            )
+        reset_seed = self.session.active_seed if seed is None else seed
+        if reset_seed is None:
+            reset_seed = self.session.initial_seed
+        previous_rng = torch.get_rng_state()
+        previous_numpy = np.random.get_state()
+        candidate = None
+        try:
+            candidate = self.session.replacement(config, reset_seed)
+            candidate.reset_episode(reset_seed)
+        except BaseException:
+            torch.set_rng_state(previous_rng)
+            np.random.set_state(previous_numpy)
+            if candidate is not None:
+                candidate.env.close()
+            raise
+        self.contract_details = contract
+        self.config_text = self._recorded_config_text
+        if maximum is not None:
+            self.config_text += f"\nDebug reset · {key}={maximum}"
+        self._reset_noop_override = maximum
+        self._branch_step = None
+        self.driver = "policy"
+        self.temperature_changed = self.sampling_temperature != 1.0
+        candidate.sequence += 1
+        self._replace_debug_session(candidate)
+        self.history.clear()
+        self.episode_rewards.value = None
+        self.episode_actions.value = None
+        self._begin_recording()
+        self._begin_capture()
+        self._set_state(
+            "paused",
+            message=f"episode reset · seed {candidate.active_seed} · no-op frames {candidate.reset_noop_count}",
+        )
+
     def _snapshot_payload(
         self,
         transition: _PlaybackTransition | None,
         *,
         current: dict[str, Any] | None = None,
+        include_debug: bool = True,
     ) -> dict[str, Any]:
         if current is None and transition is not None:
             current = transition_payload(
@@ -1548,6 +1772,7 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
         except AttributeError:
             event_names = []
         comparison_reasons = self._critic_comparison_reasons(transition)
+        recording_status = self.recording_status()
         return {
             "type": "snapshot",
             "protocol": PROTOCOL_VERSION,
@@ -1583,7 +1808,7 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             },
             "status_message": self._status_message,
             "publication_capture": self.capture.status(),
-            "trajectory": self.recording_status(),
+            "trajectory": recording_status,
             "session": {
                 "episode": self.session.episode,
                 "step": self.session.step_index,
@@ -1642,7 +1867,8 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                 ),
                 "termination_conditions": list(getattr(self.session, "termination_conditions", ())),
                 "stop_condition": self.stop_conditions.payload(),
-                "playback_contract": dict(self.contract_details),
+                "playback_contract": self._active_contract(),
+                **({"debug": self._debug_status(recording_status)} if include_debug else {}),
                 "critic_comparison": {
                     "available": not comparison_reasons,
                     "reasons": comparison_reasons,
@@ -1759,7 +1985,14 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
         )
         payload = self._snapshot_payload(transition, current=current)
         episode_start_frames: dict[int, tuple[int, bytes]] = {}
-        if transition is None and self.session.step_index == 0:
+        at_start = transition is None and (
+            self.session.step_index == 0
+            or (
+                self.seek_recording is not None
+                and self.session.step_index == self.seek_recording.metadata["first_step"] - 1
+            )
+        )
+        if at_start:
             if game_frame is not None:
                 episode_start_frames[FRAME_GAME] = (
                     sequence,
@@ -1781,9 +2014,11 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                     ),
                 )
         with self._snapshot_lock:
+            if at_start and self.seek_recording is not None:
+                payload["trajectory"]["initial_step"] = self.session.step_index
             self._latest_snapshot = payload
             self._snapshot_updates.append(payload)
-            if transition is None and self.session.step_index == 0:
+            if at_start:
                 self._episode_start_snapshot = payload
                 self._episode_start_frames = episode_start_frames
 
@@ -1803,6 +2038,8 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
 
     def _prepare_next_episode(self) -> None:
         self.session.last_transition = None
+        self.session.interactive = False
+        self._branch_step = None
         self.clear_input()
         self.awaiting_next_episode = False
         self.remaining_steps = 0
@@ -1936,8 +2173,11 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                     self.run_state,
                     message=f"next action selection · {mode}",
                 )
-            elif command.name == "play":
-                if not self.stop_conditions.valid:
+            elif command.name in {"play", "play_until_failure"}:
+                until_failure = command.name == "play_until_failure"
+                if until_failure and self.driver != "policy":
+                    raise ValueError("return control to the policy before running to failure")
+                if not until_failure and not self.stop_conditions.valid:
                     detail = (
                         self.stop_conditions.error.message
                         if self.stop_conditions.error is not None
@@ -1951,30 +2191,55 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                         raise ValueError("recorded episode complete; reset before recording again")
                     self._prepare_next_episode()
                 self.stop_conditions.start_generation()
+                self._until_failure = until_failure
                 self._set_state("playing")
             elif command.name == "step":
-                self._require_active_episode()
                 count = int(command.payload.get("count", 1))
                 if not 1 <= count <= 100:
                     raise ValueError("step count must be in [1, 100]")
-                self.remaining_steps = count
-                self.continue_target = None
-                self._set_state("stepping")
+                if "human_input" in command.payload:
+                    labels = command.payload["human_input"]
+                    if self.driver != "human" or self.run_state != "paused" or count != 1:
+                        raise ValueError("captured human input requires one paused human step")
+                    if not isinstance(labels, list) or len(labels) > 8 or any(
+                        label not in ("up", "down", "left", "right", "a", "b", "start", "select")
+                        for label in labels
+                    ):
+                        raise ValueError("invalid captured human input")
+                    self._human_labels()
+                    if "from_step" in command.payload:
+                        self._take_control(command.payload["from_step"], command.payload.get("episode_id"))
+                    self._require_active_episode()
+                    if self._step_once(human_input=tuple(labels)) is None:
+                        raise ValueError(self._status_message or "human step failed")
+                else:
+                    self._require_active_episode()
+                    self.remaining_steps = count
+                    self.continue_target = None
+                    self._set_state("stepping")
             elif command.name == "continue":
                 self._require_active_episode()
                 self.continue_target = str(command.payload.get("target") or "any")
                 self.continue_count = 0
                 self.remaining_steps = 0
                 self._set_state("continuing")
-            elif command.name == "reset_episode":
+            elif command.name in {"reset_episode", "reset_with_noops"}:
                 if self.awaiting_next_episode and not self._can_start_next_episode():
                     raise ValueError(f"episode limit reached ({self.boundaries})")
                 seed_value = command.payload.get("seed")
                 if isinstance(seed_value, bool):
                     raise ValueError("seed must be an integer")
                 seed = None if seed_value in {None, ""} else validate_playback_seed(int(seed_value))
+                if command.name == "reset_with_noops":
+                    self._reset_with_noops(command.payload.get("maximum", DEBUG_RESET_NOOP_MAX), seed)
+                    self._response(command, ok=True)
+                    return
                 self.temperature_changed = self.sampling_temperature != 1.0
                 self.session.reset_episode(seed)
+                if self._branch_step is not None:
+                    self.driver = "policy"
+                self._branch_step = None
+                self._until_failure = False
                 self.clear_input()
                 self.awaiting_next_episode = False
                 self.remaining_steps = 0
@@ -1986,6 +2251,14 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                     "paused",
                     message=f"episode reset · seed {self.session.active_seed}",
                 )
+            elif command.name == "take_control":
+                self._take_control(command.payload.get("step"), command.payload.get("episode_id"))
+            elif command.name == "return_to_policy":
+                if self.run_state != "paused" or self.driver != "human":
+                    raise ValueError("pause human control before handing back to the policy")
+                self.driver = "policy"
+                self.clear_input()
+                self._set_state("paused", message="policy control · press Play to continue here")
             elif command.name == "set_fps":
                 fps = float(command.payload.get("fps", 0.0))
                 if fps < 0 or not np.isfinite(fps):
@@ -2023,18 +2296,20 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                 raise RuntimeError("human input lease expired; playback paused")
             return self._pressed
 
-    def _step_once(self) -> _PlaybackTransition | None:
+    def _step_once(self, *, human_input: tuple[str, ...] | None = None) -> _PlaybackTransition | None:
         with self._trajectory_lock:
-            return self._step_and_record()
+            return self._step_and_record(human_input=human_input)
 
-    def _step_and_record(self) -> _PlaybackTransition | None:
+    def _step_and_record(
+        self, *, human_input: tuple[str, ...] | None = None
+    ) -> _PlaybackTransition | None:
         try:
             if self.seek_recording is not None:
                 self.seek_recording.check_capacity()
             if self.recording_enabled and self.recording is not None:
                 self.recording.check_capacity()
             transition = (
-                self.session.step_human(self._human_labels())
+                self.session.step_human(self._human_labels() if human_input is None else human_input)
                 if self.driver == "human"
                 else (
                     self.session.step(
@@ -2067,15 +2342,21 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             return None
         self.revision += 1
         self.capture.record_transition(transition)
+        failure = (
+            "life_loss" in transition.events
+            or (transition.boundary and not transition.completed)
+        )
+        run_to_failure = self.run_state == "playing" and self._until_failure
+        failure_stop = run_to_failure and failure
         stop_match = self.stop_conditions.observe(
             events=transition.events,
             signals=transition.info,
             terminated=transition.terminated,
             truncated=transition.truncated,
             boundary=transition.boundary,
-            evaluate=self.run_state == "playing",
+            evaluate=self.run_state == "playing" and not run_to_failure,
         )
-        if not self.stop_conditions.valid and self.run_state == "playing":
+        if not self.stop_conditions.valid and self.run_state == "playing" and not run_to_failure:
             detail = (
                 self.stop_conditions.error.message
                 if self.stop_conditions.error is not None
@@ -2087,16 +2368,24 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             self.awaiting_next_episode = True
             self.remaining_steps = 0
             self.continue_target = None
-            if not self._can_start_next_episode():
+            if failure_stop:
+                self._pause_after_transition("failure reached · rewind to take control")
+            elif run_to_failure:
+                self._pause_after_transition("episode cleared")
+            elif not self._can_start_next_episode():
                 self._pause_after_transition(f"episode limit reached ({self.boundaries})")
             elif stop_match is not None:
                 self._pause_after_transition(self._stop_match_message(stop_match.values))
+            elif self.driver == "human":
+                self._pause_after_transition("episode complete")
             elif self.recording_enabled:
                 self._pause_after_transition("recorded episode complete")
             elif self.run_state == "playing":
                 self._status_message = None
             else:
                 self._pause_after_transition("episode complete")
+        elif failure_stop:
+            self._pause_after_transition("failure reached · rewind to take control")
         elif stop_match is not None:
             self._pause_after_transition(self._stop_match_message(stop_match.values))
         elif self.run_state == "stepping":

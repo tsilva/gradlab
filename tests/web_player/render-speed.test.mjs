@@ -29,7 +29,9 @@ function browserClock(t) {
       return nodes.get(selector);
     },
     attributes: {},
-    addEventListener() {}, setAttribute(key, value) { this.attributes[key] = value; },
+    handlers: new Map(),
+    addEventListener(name, fn) { this.handlers.set(name, fn); },
+    setAttribute(key, value) { this.attributes[key] = value; },
     getContext: () => ({ drawImage() { now += 2; } }),
   });
   const doc = {
@@ -77,6 +79,61 @@ function browserClock(t) {
     },
   };
 }
+
+test("each new game-key press steps a paused human branch without starting play", (t) => {
+  const clock = browserClock(t);
+  const liveSnapshot = { driver: "human", run_state: "paused", session: { debug: { branch_step: 0 } } };
+  const state = { hasControl: true, liveSnapshot };
+  const events = [];
+  const surface = mount({ services: {
+    getState: () => state,
+    send: (input) => events.push(input),
+    command: (name, payload) => events.push({ name, payload }),
+  } });
+  try {
+    const canvas = clock.nodes.get("canvas");
+    const key = { key: "ArrowRight", code: "ArrowRight", preventDefault() {} };
+    canvas.handlers.get("keydown")(key);
+    canvas.handlers.get("keydown")({ ...key, repeat: true });
+    assert.deepEqual(events, [
+      { type: "input", pressed: ["right"], focused: true },
+      { name: "step", payload: { count: 1, human_input: ["right"] } },
+      { type: "input", pressed: ["right"], focused: true },
+    ]);
+
+    canvas.handlers.get("keyup")(key);
+    liveSnapshot.transition = { step: 1 };
+    events.length = 0;
+    canvas.handlers.get("keydown")(key);
+    canvas.handlers.get("keydown")({ ...key, key: ".", code: "Period" });
+    assert.deepEqual(events, [
+      { type: "input", pressed: ["right"], focused: true },
+      { name: "step", payload: { count: 1, human_input: ["right"] } },
+      { type: "input", pressed: ["right"], focused: true },
+      { name: "step", payload: { count: 1, human_input: ["right"] } },
+    ]);
+
+    liveSnapshot.run_state = "playing";
+    events.length = 0;
+    canvas.handlers.get("keydown")({ ...key, key: "x", code: "KeyX" });
+    assert.deepEqual(events, [{ type: "input", pressed: ["right", "a"], focused: true }]);
+
+    liveSnapshot.run_state = "paused";
+    liveSnapshot.trajectory = { episode_id: "active-branch" };
+    Object.assign(liveSnapshot.session.debug, { rewind_available: true, first_step: 0, last_step: 1 });
+    state.snapshot = { session: { step: 0 } };
+    state.inspectionSequence = 0;
+    canvas.handlers.get("keyup")(key);
+    events.length = 0;
+    canvas.handlers.get("keydown")(key);
+    assert.deepEqual(events.at(-1), {
+      name: "step",
+      payload: { count: 1, human_input: ["a", "right"], from_step: 0, episode_id: "active-branch" },
+    });
+  } finally {
+    surface.destroy();
+  }
+});
 
 test("render speed counts refreshes, measures actual elapsed time, and expires idle readings", (t) => {
   const clock = browserClock(t);

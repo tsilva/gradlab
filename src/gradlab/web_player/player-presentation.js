@@ -27,12 +27,21 @@ export function timelineProgress(index, count) {
   return (selectedIndex / (retainedCount - 1)) * 100;
 }
 
+export function selectedHumanEdit({ liveSnapshot, snapshot, seekingStep }) {
+  if (seekingStep != null || liveSnapshot?.driver !== "human") return null;
+  const debug = liveSnapshot.session?.debug;
+  const step = snapshot?.transition?.step ?? snapshot?.session?.step;
+  const head = liveSnapshot.transition?.step ?? liveSnapshot.session?.step;
+  return debug?.rewind_available && Number.isInteger(step)
+    && step < head && step >= debug.first_step && step <= debug.last_step ? step : null;
+}
+
 export function statusMessageShouldToast({ status_message: statusMessage = "", session = {} } = {}) {
   const message = String(statusMessage || "").trim();
   if (!message) return false;
   if (/^playing next episode$/i.test(message)) return false;
   if (!session.awaiting_next_episode) return true;
-  return /error|expired|unsupported|no configured|stop condition matched/i.test(message);
+  return /error|expired|unsupported|no configured|stop condition matched|^failure reached|^episode cleared$/i.test(message);
 }
 
 export function transportPresentation({
@@ -43,6 +52,7 @@ export function transportPresentation({
   independentInference = false,
   session = {},
   recording = false,
+  resumePolicy = false,
 } = {}) {
   if (running) {
     return {
@@ -55,7 +65,7 @@ export function transportPresentation({
           : "Pause after the current transition",
     };
   }
-  if (canReplay) {
+  if (canReplay && !resumePolicy) {
     return {
       action: "replay",
       label: "Replay",
@@ -66,7 +76,8 @@ export function transportPresentation({
   }
   const conditionValid = session.stop_condition?.valid !== false;
   const limitReached = session.awaiting_next_episode && !session.can_start_next_episode;
-  const disabled = !hasControl || !conditionValid || limitReached || recording;
+  const branchEnded = resumePolicy && session.awaiting_next_episode;
+  const disabled = !hasControl || !conditionValid || limitReached || recording || branchEnded;
   return {
     action: "play",
     label: "Play",
@@ -74,9 +85,11 @@ export function transportPresentation({
     disabled,
     reason: !hasControl ? "Another window has control"
       : !conditionValid ? "Fix the stop condition before playing"
-        : limitReached ? "The configured episode limit has been reached"
-          : recording ? "The recorded episode is complete"
-            : session.awaiting_next_episode ? "Start the next episode"
-              : "Play the current episode",
+        : branchEnded ? "The episode ended. Rewind or reset to resume the policy."
+          : limitReached ? "The configured episode limit has been reached"
+            : recording ? "The recorded episode is complete"
+              : resumePolicy ? "Resume the policy from the live game state"
+                : session.awaiting_next_episode ? "Start the next episode"
+                  : "Play the current episode",
   };
 }
