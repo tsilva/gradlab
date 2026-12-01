@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -29,7 +30,71 @@ SECRET_ENV_NAME_PATTERN = re.compile(r"[A-Z][A-Z0-9_]*")
 DSTACK_TASK_NAME_PATTERN = re.compile(r"[a-z][a-z0-9-]{1,40}")
 SENSITIVE_ENV_NAME_PATTERN = re.compile(r"(?:API_KEY|ACCESS_KEY|CREDENTIAL|PASSWORD|SECRET|TOKEN)")
 RESOURCE_SIZE_PATTERN = re.compile(r"[1-9][0-9]*(?:MB|GB|TB)")
+TRAIN_SOURCE_DIRECTORY = "/opt/gradlab-source"
 
+
+ALLOCATION_ENV = "GRADLAB_SHARED_TRAINING"
+MEMBER_SECRET_PREFIX = "GRADLAB_SHARED_TRAINING_CAPABILITY_"
+_ALLOCATION_ID = re.compile(r"gradlab-[0-9a-f]{32}\Z")
+
+
+def allocation_id(batch_id: str) -> str:
+    digest = hashlib.sha256(f"shared-training-v1:{batch_id}".encode()).hexdigest()
+    return f"gradlab-{digest[:32]}"
+
+
+def validate_allocation_id(value: str) -> str:
+    if not _ALLOCATION_ID.fullmatch(value):
+        raise ValueError("Invalid shared training allocation identity")
+    return value
+
+
+@dataclass(frozen=True)
+class SharedTraining:
+    """Finite capacity requested for one fixed group of Attempts."""
+
+    max_concurrent_runs: int
+    member_ram_mib: int
+    member_vram_mib: int
+    member_disk_mib: int
+
+    def __post_init__(self) -> None:
+        if type(self.max_concurrent_runs) is not int or not 1 <= self.max_concurrent_runs <= 31:
+            raise ValueError("Shared training requires a positive concurrency limit up to 31")
+        for value in (self.member_ram_mib, self.member_vram_mib, self.member_disk_mib):
+            if type(value) is not int or value <= 0:
+                raise ValueError("Shared training requires positive RAM, VRAM and disk reservations")
+
+    def document(self) -> dict[str, int]:
+        return {
+            "max_concurrent_runs": self.max_concurrent_runs,
+            "member_ram_mib": self.member_ram_mib,
+            "member_vram_mib": self.member_vram_mib,
+            "member_disk_mib": self.member_disk_mib,
+        }
+
+    @classmethod
+    def from_document(cls, value: Mapping[str, Any]) -> SharedTraining:
+        if not isinstance(value, Mapping) or set(value) != {
+            "max_concurrent_runs", "member_ram_mib", "member_vram_mib", "member_disk_mib"
+        }:
+            raise ValueError("Invalid shared training resource policy")
+        return cls(**value)
+
+    def validate_size(self, member_count: int, cpu_count: int) -> None:
+        if not 2 <= member_count <= min(self.max_concurrent_runs, cpu_count):
+            raise ValueError("Shared training group exceeds the opt-in or CPU capacity")
+
+
+def task_document(
+    task: str, policy: SharedTraining, members: Sequence[Mapping[str, Any]], *, cpu_limit: int
+) -> str:
+    return json.dumps(
+        {"version": 1, "task": validate_allocation_id(task), "policy": policy.document(),
+         "members": list(members), "cpu_limit": cpu_limit},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
 
 @dataclass(frozen=True)
 class ComputeRequest:
@@ -135,6 +200,8 @@ class TaskRequest:
     rom_mount: str | None = None
     distillation_input_id: str | None = None
     secret_bindings: Mapping[str, str] = field(default_factory=dict)
+    shared_manifest_sha256: str | None = None
+    working_directory: str = "/root/gradlab"
 
     def validate(self) -> None:
         if RUN_ID_PATTERN.fullmatch(self.run_id) is None:
@@ -145,6 +212,8 @@ class TaskRequest:
             raise ValueError("dstack task image must be immutable")
         if not self.manifest_uri:
             raise ValueError("manifest URI must not be empty")
+        if self.working_directory not in {"/root/gradlab", TRAIN_SOURCE_DIRECTORY}:
+            raise ValueError("Unknown training runtime working directory")
         self.resources.validate()
         invalid_secret_names = sorted(
             {
@@ -242,7 +311,7 @@ def render_task_config(request: TaskRequest) -> dict[str, Any]:
         "type": "task",
         "name": request.task_name,
         "image": request.image.removeprefix("docker:"),
-        "working_dir": "/root/gradlab",
+        "working_dir": request.working_directory,
         "env": [
             f"GRADLAB_RUN_MANIFEST_URI={request.manifest_uri}",
             "GRADLAB_ORCHESTRATOR=dstack",
@@ -301,6 +370,84 @@ def render_task_config(request: TaskRequest) -> dict[str, Any]:
         if target:
             config["backends"] = [target]
         config["idle_duration"] = "0s"
+    return config
+
+
+def render_shared_task_config(
+    requests: Sequence[TaskRequest], *, policy: SharedTraining
+) -> dict[str, Any]:
+    from gradlab.training_vault import MODE, MARKERS
+
+    if not requests:
+        raise ValueError("Shared training requires member Attempts")
+    first = requests[0]
+    first.validate()
+    policy.validate_size(len(requests), first.resources.cpu)
+    units = {"MB": 1, "GB": 1024, "TB": 1024**2}
+    for kind, requested, per_run in (
+        ("RAM", first.resources.memory, policy.member_ram_mib),
+        ("disk", first.resources.disk, policy.member_disk_mib),
+    ):
+        if per_run * len(requests) >= int(requested[:-2]) * units[requested[-2:]]:
+            raise ValueError(f"Shared training {kind} reservations exceed the task request")
+    if len({request.run_id for request in requests}) != len(requests):
+        raise ValueError("Shared training requires distinct Runs")
+    members, bindings = [], []
+    for index, request in enumerate(requests):
+        request.validate()
+        if (
+            request.task_name != first.task_name
+            or request.image != first.image
+            or request.compute.kind != "local"
+            or request.compute.target != first.compute.target
+            or request.resources != first.resources
+            or request.resources.gpu != "1"
+            or request.rom_mount != first.rom_mount
+            or request.distillation_input_id is not None
+            or request.working_directory != TRAIN_SOURCE_DIRECTORY
+            or re.fullmatch(r"[a-f0-9]{64}", request.shared_manifest_sha256 or "") is None
+        ):
+            raise ValueError("Shared training requires one local GPU, pinned image and compatible mounts")
+        proxy_ref = request.secret_bindings.get("HTTPS_PROXY", "")
+        if (
+            request.plain_env.get(MODE) != "agent-vault"
+            or request.secret_bindings != {"HTTP_PROXY": proxy_ref, "HTTPS_PROXY": proxy_ref}
+            or re.fullmatch(r"GRADLAB_VAULT_SESSION_[A-F0-9]{32}", proxy_ref) is None
+        ):
+            raise ValueError("Shared training requires a separate brokered session for every Attempt")
+        variable = f"{MEMBER_SECRET_PREFIX}{index}"
+        bindings.append(f"{variable}=${{{{ secrets.{proxy_ref} }}}}")
+        members.append({
+            "run_id": request.run_id,
+            "manifest_uri": request.manifest_uri,
+            "manifest_sha256": request.shared_manifest_sha256,
+            "environment": dict(request.plain_env),
+            "service_environment": sorted(set(request.secret_env) - set(MARKERS)),
+            "session_ref": proxy_ref,
+        })
+    if len({member["session_ref"] for member in members}) != len(members):
+        raise ValueError("Shared training session references must be distinct")
+
+    config = render_task_config(first)
+    config["env"] = [
+        "GRADLAB_ORCHESTRATOR=dstack",
+        f"{ALLOCATION_ENV}={task_document(first.task_name, policy, members, cpu_limit=first.resources.cpu)}",
+        *bindings,
+        *[
+            f"{name}=${{{{ secrets.{name} }}}}"
+            for name in sorted(
+                {name for member in members for name in member["service_environment"]}
+            )
+        ],
+    ]
+    if first.rom_mount:
+        config["env"].append("GRADLAB_ROM_CACHE_READ_ONLY=1")
+    config["commands"] = ["python -m gradlab.shared_training_runner"]
+    config["max_duration"] = _duration_text(
+        max(request.compute.bounded_duration_seconds for request in requests)
+    )
+    config["retry"] = {"on_events": ["no-capacity"], "duration": "5m"}
+    config["tags"] = {"managed-by": "gradlab", "gradlab-allocation-id": first.task_name}
     return config
 
 
@@ -494,7 +641,18 @@ class DstackBackend:
             *request.secret_env,
             *(name for name in request.secret_bindings.values() if name in self.environment),
         ))
-        config = render_task_config(request)
+        return self._apply_task(render_task_config(request))
+
+    def submit_shared(self, requests: Sequence[TaskRequest], *, policy: SharedTraining) -> DstackTask:
+        config = render_shared_task_config(requests, policy=policy)
+        from gradlab.training_vault import MARKERS
+
+        self.sync_project_secrets(tuple(
+            name for request in requests for name in request.secret_env if name not in MARKERS
+        ))
+        return self._apply_task(config)
+
+    def _apply_task(self, config: dict[str, Any]) -> DstackTask:
         self._command(
             [
                 "apply",
@@ -510,7 +668,7 @@ class DstackBackend:
         )
         return DstackTask(
             project=self.project,
-            name=request.task_name,
+            name=str(config["name"]),
             status="submitted",
             submitted_config=config,
         )

@@ -6,12 +6,17 @@ import unittest
 from unittest import mock
 
 from gradlab.dstack_backend import (
+    ALLOCATION_ENV,
     DSTACK_VERSION,
+    TRAIN_SOURCE_DIRECTORY,
     ComputeRequest,
     DstackBackend,
     DstackResources,
+    SharedTraining,
     TaskRequest,
+    allocation_id,
     render_fleet_config,
+    render_shared_task_config,
     render_task_config,
 )
 from gradlab.run_contracts import new_run_id
@@ -85,6 +90,34 @@ class DstackBackendTests(unittest.TestCase):
             config["resources"],
             {"cpu": "12..", "memory": "28GB..", "gpu": "1", "disk": "50GB.."},
         )
+
+    def test_shared_config_reserves_one_gpu_and_binds_distinct_member_sessions(self) -> None:
+        task = allocation_id("test-shared")
+        requests = []
+        for key in "ABC":
+            reference = "GRADLAB_VAULT_SESSION_" + key * 32
+            requests.append(self.task(
+                task_name=task,
+                manifest_uri=f"s3://control/{key}/manifest.json",
+                plain_env={"GRADLAB_TRAINING_TRANSPORT": "agent-vault"},
+                secret_bindings={"HTTP_PROXY": reference, "HTTPS_PROXY": reference},
+                shared_manifest_sha256=key.lower() * 64,
+                working_directory=TRAIN_SOURCE_DIRECTORY,
+            ))
+        policy = SharedTraining(3, 8192, 3072, 2048)
+        config = render_shared_task_config(requests, policy=policy)
+        self.assertEqual(config["name"], task)
+        self.assertEqual(config["resources"]["gpu"], "1")
+        self.assertEqual(config["retry"]["on_events"], ["no-capacity"])
+        self.assertEqual(config["commands"], ["python -m gradlab.shared_training_runner"])
+        plan = json.loads(next(row.split("=", 1)[1] for row in config["env"]
+                               if row.startswith(ALLOCATION_ENV + "=")))
+        self.assertEqual([x["run_id"] for x in plan["members"]], [x.run_id for x in requests])
+        self.assertEqual(len([row for row in config["env"] if "${{ secrets." in row]), 3)
+        with self.assertRaisesRegex(ValueError, "opt-in"):
+            render_shared_task_config(requests, policy=SharedTraining(2, 8192, 3072, 2048))
+        with self.assertRaisesRegex(ValueError, "RAM"):
+            render_shared_task_config(requests, policy=SharedTraining(3, 20000, 3072, 2048))
 
     def test_distillation_mount_is_bound_to_a_local_digest(self) -> None:
         digest = "a" * 64

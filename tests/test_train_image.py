@@ -209,7 +209,7 @@ class TrainImageTests(unittest.TestCase):
         self.assertIn("FROM scratch AS dependency-overlay", dockerfile)
         self.assertIn("FROM ${GPU_BASE} AS dependencies", dockerfile)
         self.assertIn("FROM scratch AS runtime-overlay", dockerfile)
-        self.assertIn("COPY METRICS.md /root/gradlab/METRICS.md", dockerfile)
+        self.assertIn("COPY METRICS.md /opt/gradlab-source/METRICS.md", dockerfile)
         self.assertIn(
             "COPY --chmod=755 containers/train/vizdoom_smoke.py "
             "/usr/local/bin/gradlab-vizdoom-smoke",
@@ -243,7 +243,7 @@ class TrainImageTests(unittest.TestCase):
         self.assertIn("ENV CXX=g++", dependency_build)
         self.assertIn('ENV LDCXXSHARED="g++ -shared"', dependency_build)
         self.assertIn("gradlab-gpu.pth", dependency_build)
-        self.assertNotIn("uv venv \"/root/gradlab/.venv\"", dependency_build)
+        self.assertNotIn("uv venv \"/opt/gradlab-source/.venv\"", dependency_build)
 
         dependency_overlay = dockerfile.split(
             "FROM scratch AS dependency-overlay", maxsplit=1
@@ -259,7 +259,7 @@ class TrainImageTests(unittest.TestCase):
         self.assertIn("ARG BUILDKIT_SBOM_SCAN_STAGE=false", dependencies)
         self.assertIn("ENV UV_PROJECT_ENVIRONMENT=/opt/gradlab-dependencies", dependencies)
         self.assertIn(
-            'ENV PATH="/opt/gradlab-dependencies/bin:/root/gradlab/.venv/bin:${PATH}"',
+            'ENV PATH="/opt/gradlab-dependencies/bin:/opt/gradlab-source/.venv/bin:${PATH}"',
             dependencies,
         )
 

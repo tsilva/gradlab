@@ -92,7 +92,7 @@ def smoke_trajectory_parquet() -> None:
 
 
 def main() -> None:
-    root = Path(os.environ.get("GRADLAB_PROJECT_ROOT", "/root/gradlab"))
+    root = Path(os.environ.get("GRADLAB_PROJECT_ROOT", "/opt/gradlab-source"))
     print("gradlab_container_smoke=ok")
     print(f"python={platform.python_version()}")
     print(f"platform={platform.platform()}")

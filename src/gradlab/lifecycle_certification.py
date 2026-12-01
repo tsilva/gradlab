@@ -98,6 +98,7 @@ DEFAULT_SCENARIOS = (
     "local-only-full-lifecycle",
     "parallel-run-isolation",
     "mlflow-parallel-run-isolation",
+    "shared-allocation-cancellation",
     "same-run-lease-fencing",
     "wandb-retry-deduplication",
     "wandb-visibility-gating",
@@ -1290,6 +1291,117 @@ def _scenario_parallel_run_isolation(
             ]
         },
     }
+
+
+def _scenario_shared_allocation_cancellation(root: Path) -> dict[str, Any]:
+    from gradlab.shared_training_runner import supervise_members
+
+    recorder = ScenarioRecorder("shared-allocation-cancellation", [])
+    fixture = CertificationFixture(root, tracking_backend="mlflow")
+    first, second = [fixture.prepare(run_number=index) for index in (151, 152)]
+    for prepared in (first, second):
+        fixture.record_checkpoint(prepared, step=250_000, kind="checkpoint")
+        prepared.supervisor.active_iteration()
+
+    def cancel_first():
+        supervisor = first.supervisor
+        fixture.authority.request_cancel(
+            run_id=supervisor.manifest.run_id, attempt_id=supervisor.manifest.attempt_id
+        )
+        supervisor.active_iteration()
+        fixture.record_checkpoint(first, step=251_000, kind="interrupted")
+        _, complete = supervisor.drain_iteration()
+        checkpoints, evaluations = supervisor._terminal_inventory()
+        service_high_water = supervisor._finish_wandb()
+        supervisor._wait_for_remote_delivery(service_high_water)
+        supervisor.authority.create_attempt_terminal(TerminalReceipt(
+            run_id=supervisor.manifest.run_id,
+            attempt_id=supervisor.manifest.attempt_id,
+            state="canceled",
+            stop_reason="canceled",
+            acceptance_required=True,
+            final_step=251_000,
+            checkpoint_inventory=checkpoints,
+            eval_inventory=evaluations,
+            wandb_high_water_mark=0,
+            tracking=supervisor.manifest.tracking,
+            service_high_water_mark=service_high_water,
+            drain={
+                "complete": complete,
+                "metric_segment_high_water": supervisor.store.metric_segment_high_water(),
+                "journal_archive": supervisor.authority.retain_metric_journals(
+                    run_id=supervisor.manifest.run_id
+                ),
+                "service_remote_high_water_mark": supervisor.delivery_schedule.remote_high_water,
+            },
+            completed_at=fixture.clock.utc_now(),
+        ))
+        recorder.require(
+            "canceled-member-drains-while-sibling-lives",
+            complete and supervisor.cancel_requested and not second.supervisor.cancel_requested
+            and len(supervisor.store.checkpoint_publications()) == 2
+            and len(first.backend.canceled) == 1,
+        )
+        recorder.require(
+            "canceled-member-receipt-is-independent",
+            fixture.authority.semantic_state(supervisor.manifest.run_id)["attempt_terminals"][0]["state"]
+            == "canceled"
+            and not fixture.authority.semantic_state(second.supervisor.manifest.run_id)["attempt_terminals"],
+        )
+        return 0
+
+    def finish_second():
+        supervisor = second.supervisor
+        fixture.clock.advance(5)
+        supervisor.store.append_metrics({"train/return/mean": 2.0}, step=255_000, source="learner")
+        fixture.record_checkpoint(second, step=255_000, kind="checkpoint")
+        supervisor.active_iteration()
+        _write_raw_result(second, accepted=True)
+        fixture.clock.advance(2)
+        supervisor.active_iteration()
+        fixture.record_checkpoint(second, step=258_000, kind="checkpoint")
+        fixture.record_checkpoint(second, step=260_000, kind="final")
+        fixture.clock.advance(5)
+        supervisor.active_iteration()
+        _write_raw_result(second, accepted=False)
+        fixture.clock.advance(2)
+        supervisor.active_iteration()
+        receipt = _finalize_success(second)
+        recorder.require(
+            "sibling-evaluates-publishes-and-finalizes",
+            receipt.state == "succeeded"
+            and receipt.drain["complete"]
+            and len(receipt.checkpoint_inventory) == 4,
+        )
+        recorder.invariants.extend(LifecycleVerifier().verify_success(prepared=second, receipt=receipt))
+        return 0
+
+    class Process:
+        def __init__(self, ticks):
+            self.ticks = iter(ticks)
+
+        def poll(self):
+            return next(self.ticks)()
+
+    process = (Process([cancel_first]), Process([lambda: None, finish_second]))
+    reaped = []
+    stopped = []
+    exit_codes = supervise_members(
+        (first, second),
+        spawn=lambda index, _: process[index],
+        reap=lambda index, _process=None: reaped.append(index),
+        pause=lambda: fixture.clock.advance(1),
+        should_stop=lambda: False,
+        stop=lambda processes: stopped.extend(processes),
+    )
+    recorder.require(
+        "allocation-waits-for-both-members",
+        exit_codes == [0, 0] and reaped == [0, 1] and not stopped,
+        evidence={"order": reaped},
+    )
+    for index, prepared in enumerate((first, second)):
+        _write_evidence(root / f"member-{index}", prepared)
+    return {"invariants": recorder.invariants, "evidence": {"reaped": reaped}}
 
 
 def _scenario_mlflow_parallel_run_isolation(root: Path) -> dict[str, Any]:
@@ -2887,6 +2999,7 @@ SCENARIOS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "local-only-full-lifecycle": _scenario_local_only_full_lifecycle,
     "parallel-run-isolation": _scenario_parallel_run_isolation,
     "mlflow-parallel-run-isolation": _scenario_mlflow_parallel_run_isolation,
+    "shared-allocation-cancellation": _scenario_shared_allocation_cancellation,
     "same-run-lease-fencing": _scenario_same_run_lease_fencing,
     "wandb-retry-deduplication": _scenario_wandb_retry_deduplication,
     "wandb-visibility-gating": _scenario_wandb_visibility_gating,

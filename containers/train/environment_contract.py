@@ -13,7 +13,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 
-GPU_ENVIRONMENT = Path("/root/gradlab/.venv")
+GPU_ENVIRONMENT = Path("/opt/gradlab-source/.venv")
 DEPENDENCY_ENVIRONMENT = Path("/opt/gradlab-dependencies")
 PYTHON_VERSION = "python3.14"
 

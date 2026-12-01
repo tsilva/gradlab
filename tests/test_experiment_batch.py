@@ -85,6 +85,39 @@ def startup_proof(store, job):
     )
 
 
+def test_shared_allocation_claim_prevents_duplicate_apply(tmp_path, monkeypatch):
+    store, job = setup_job(tmp_path)
+    job["payload"]["shared_training"] = {
+        "max_concurrent_runs": 2, "member_ram_mib": 8192,
+        "member_vram_mib": 3072, "member_disk_mib": 2048,
+    }
+    task = batch.allocation_id(job["payload"]["batch_id"])
+    git_ready(monkeypatch)
+    run_ids = (RUN, "gradlab-" + "c" * 32)
+    store.checkpoint(
+        job["job_id"], kind="test-staged",
+        subjects=tuple(
+            SubjectUpdate("experiment-intent", f"intent-{index}", "running", {"run_id": run_id})
+            for index, run_id in enumerate(run_ids)
+        ),
+    )
+    calls = []
+
+    def apply(_payload, arguments, _path):
+        assert [row["state"] for row in store.subjects(job["job_id"])] == [
+            "submission_uncertain", "submission_uncertain"
+        ]
+        calls.append(arguments)
+        raise RuntimeError("lost apply acknowledgement")
+
+    monkeypatch.setattr(batch, "_call", apply)
+    with pytest.raises(RuntimeError, match="lost apply"):
+        batch.ExperimentBatch().advance(job)
+    assert batch.ExperimentBatch().advance(job).state == "blocked"
+    assert calls == [["experiment", "submit-shared", "--allocation", task,
+                      "--run", run_ids[0], "--run", run_ids[1]]]
+
+
 def test_cli_records_accept_multiline_json_and_admission_events():
     rows = batch._rows(
         'provider notice\n{"event":"bound"}\n' + json.dumps({"status": "ready"}, indent=2)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export GRADLAB_PROJECT_ROOT="${GRADLAB_PROJECT_ROOT:-/root/gradlab}"
+export GRADLAB_PROJECT_ROOT="${GRADLAB_PROJECT_ROOT:-/opt/gradlab-source}"
 export PYTHONPATH="${GRADLAB_PROJECT_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
 export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/matplotlib}"
 export WANDB_DIR="${WANDB_DIR:-${GRADLAB_PROJECT_ROOT}/runs}"

@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from gradlab.clock import parse_utc_datetime
+from gradlab.dstack_backend import SharedTraining, allocation_id
 
 from gradlab.job_queue import (
     HandlerResult,
@@ -210,6 +211,10 @@ class ExperimentBatch:
         intents = p.get("intents")
         if not isinstance(intents, list) or not 1 <= len(intents) <= 31:
             raise ValueError("Batch requires 1..31 finite intents")
+        if "shared_training" in p:
+            policy = SharedTraining.from_document(p["shared_training"])
+            if not 2 <= len(intents) <= policy.max_concurrent_runs:
+                raise ValueError("A shared batch requires one fixed allocation within its configured limit")
         keys = set()
         for intent in intents:
             if not isinstance(intent, dict) or not re.fullmatch(
@@ -239,6 +244,10 @@ class ExperimentBatch:
                 not isinstance(v, str) for v in intent.get("overrides", [])
             ):
                 raise ValueError("Invalid recipe overrides")
+            if "shared_training" in p and intent.get("checkpoint_eval_backend", "none") not in {
+                "none", "training-container"
+            }:
+                raise ValueError("Shared Checkpoint evaluation must use the training container or none")
         if p.get("after_run") and not RUN.fullmatch(str(p["after_run"])):
             raise ValueError("Invalid predecessor Run")
         if (
@@ -268,6 +277,8 @@ class ExperimentBatch:
                 state="canceled",
                 message="Future admissions canceled; admitted Runs retain their finite bounds",
             )
+        if "shared_training" in p:
+            return self._advance_shared(p, job, store, work, subjects, wait)
         if time.time() >= p["deadline"]:
             return HandlerResult(state="blocked", message="Batch admission deadline expired")
         if p.get("after_run"):
@@ -470,6 +481,107 @@ class ExperimentBatch:
         return HandlerResult(
             state="succeeded",
             message="All bounded batch intents reached terminal evidence; scientific qualification remains separate",
+        )
+
+
+    def _advance_shared(self, p, job, store, work, subjects, wait):
+        task = allocation_id(p["batch_id"])
+        intents = p["intents"]
+        rows = [subjects[intent["key"]] for intent in intents]
+        if all(subject["state"] == "submitted" for subject in rows):
+            details = [subject["detail"] for subject in rows]
+            snapshots = [_observer(p, detail["run_id"], work) for detail in details]
+            if not all(snapshot and snapshot.get("completed") for snapshot in snapshots):
+                return wait
+            terminals = [snapshot.get("attempt_terminal") or {} for snapshot in snapshots]
+            states = [
+                "succeeded" if terminal.get("state") in {"succeeded", "stopped", "complete_local"}
+                and (terminal.get("drain") or {}).get("complete") else "failed"
+                for terminal in terminals
+            ]
+            with store.connection() as connection:
+                connection.execute(
+                    "UPDATE job_subjects SET exclusive_key = NULL WHERE job_id = ? AND exclusive_key = ?",
+                    (job["job_id"], "experiment-batch:" + p["target"]),
+                )
+            return HandlerResult(
+                state="succeeded" if all(state == "succeeded" for state in states) else "failed",
+                message="Shared dstack task released; each Run has its own terminal outcome",
+                subjects=tuple(
+                    SubjectUpdate("experiment-intent", intent["key"], state,
+                                  {**detail, "attempt_terminal": terminal})
+                    for intent, state, detail, terminal in zip(intents, states, details, terminals)
+                ),
+            )
+        if any(subject["state"] == "submission_uncertain" for subject in rows):
+            return HandlerResult(
+                state="blocked",
+                message="Shared admission acknowledgement is uncertain; reconcile the allocation and member manifests",
+            )
+        if time.time() >= p["deadline"]:
+            return HandlerResult(state="blocked", message="Shared allocation admission deadline expired")
+        if p.get("after_run"):
+            previous = _observer(p, p["after_run"], work)
+            if not previous or not previous.get("completed"):
+                return wait
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=p["repo_root"], text=True).strip()
+        dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=p["repo_root"], text=True).strip()
+        if sha != p["source_sha"] or dirty:
+            return HandlerResult(state="blocked", message="Shared allocation source changed or is dirty")
+
+        for intent, subject in zip(intents, rows):
+            if subject["state"] == "running":
+                continue
+            detail = {"submission_key": intent["key"], "shared_allocation": task}
+            canceled = store.checkpoint(
+                job["job_id"], kind="shared-member-staging",
+                subjects=(SubjectUpdate("experiment-intent", intent["key"], "submission_uncertain", detail),),
+            )
+            if canceled:
+                return HandlerResult(state="canceled", message="Canceled before shared staging")
+            options = []
+            for override in intent.get("overrides", []):
+                options += ["--set", override]
+            receipt = _call(
+                p,
+                ["experiment", "launch", "--recipe-file", intent["recipe"], "--target", p["target"],
+                 "--compute", "local", "--checkpoint-eval-backend", intent.get("checkpoint_eval_backend", "none"),
+                 "--seed", str(intent["seed"]), "--max-duration", str(intent["max_duration_seconds"]),
+                 "--existing-runtime-only", "--submission-key", intent["key"],
+                 "--run-description", intent["description"],
+                 "--stage-shared-allocation", task, json.dumps(p["shared_training"], separators=(",", ":")),
+                 "--json", *options],
+                work / (intent["key"] + "-admission.json"),
+            )
+            if not RUN.fullmatch(receipt.get("run_id", "")) or receipt.get("dstack", {}).get("task") != task:
+                return HandlerResult(state="blocked", message="Shared member manifest receipt is missing")
+            return HandlerResult(
+                state="retry_wait", available_at=time.time() + 1,
+                subjects=(SubjectUpdate("experiment-intent", intent["key"], "running", receipt),),
+            )
+
+        details = [subject["detail"] for subject in rows]
+        canceled = store.checkpoint(
+            job["job_id"], kind="shared-allocation-submitting",
+            subjects=tuple(
+                SubjectUpdate("experiment-intent", intent["key"], "submission_uncertain", detail)
+                for intent, detail in zip(intents, details)
+            ),
+        )
+        if canceled:
+            return HandlerResult(state="canceled", message="Canceled before shared submission")
+        arguments = ["experiment", "submit-shared", "--allocation", task]
+        for detail in details:
+            arguments += ["--run", detail["run_id"]]
+        receipt = _call(p, arguments, work / "allocation-submission.json")
+        if receipt.get("allocation") != task or receipt.get("runs") != [detail["run_id"] for detail in details]:
+            return HandlerResult(state="blocked", message="Shared task admission receipt is missing")
+        return HandlerResult(
+            state="retry_wait", available_at=time.time() + 1,
+            subjects=tuple(
+                SubjectUpdate("experiment-intent", intent["key"], "submitted", detail)
+                for intent, detail in zip(intents, details)
+            ),
         )
 
 

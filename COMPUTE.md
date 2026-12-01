@@ -89,6 +89,11 @@ authorized host-specific exception may declare a different task request under
 GPU, and disk request is frozen into the run manifest and applies only to that
 fleet.
 
+An opt-in [shared experiment batch](docs/agents/experiment-batches.md#shared-local-gpu-allocation)
+can place multiple independently supervised Runs inside that one local GPU
+container. Admission freezes the group and resource reservations. A finished
+Run releases only its own worker until dstack reports the whole task terminal.
+
 CPU-only local workers declare `gpu = "0"` and explicit CPU, memory, and disk
 requests in private fleet configuration. They use the same exact-source image
 receipt, supervisor, storage, evaluation policy, and terminal drain as GPU

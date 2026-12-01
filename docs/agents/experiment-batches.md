@@ -1,4 +1,4 @@
-# Sequential experiment batches
+# Experiment batches
 
 `python -m gradlab.experiment_batch enqueue --file BATCH.json` schedules finite
 training intents in the existing durable job queue.
@@ -40,3 +40,42 @@ other queued job types without claiming or recovering them. For explicit scoped
 recovery use `gradlab jobs flush --job-type experiment-batch`; the default flush
 still processes all job types. A worker with a different active selection must
 finish before a new selection can acquire the shared queue lock.
+
+## Shared local GPU allocation
+
+The default batch admits one Run at a time. To opt in to one fixed group
+sharing a GPU, add this object to the batch document and provide two or more
+intents within its configured limit. The example reserves 8 GiB of RAM,
+3 GiB of VRAM and 2 GiB of scratch per Run.
+
+```json
+{
+  "shared_training": {
+    "max_concurrent_runs": 2,
+    "member_ram_mib": 8192,
+    "member_vram_mib": 3072,
+    "member_disk_mib": 2048
+  }
+}
+```
+
+Shared members require the same exact runtime image, a compatible read-only
+ROM mount, a local one-GPU fleet, and one brokered worker session per Attempt.
+Each intent can set `checkpoint_eval_backend` to `none` (the default) or
+`training-container`. Shared allocations do not yet support Checkpoint
+Monitoring calibration, Modal evaluation or distillation input mounts.
+CPU affinity is partitioned. RAM, VRAM and scratch reservations gate startup
+and leave headroom on the shared device and task. Use a resource profile
+measured for the workload, including Checkpoint and evaluation drain.
+
+The queue records each staged Run ID before submitting one dstack task. Use
+`gradlab experiment cancel --run RUN_ID` for one Attempt. An individual Run
+cannot hard-abort a shared container. Status exposes `attempt_finalized`,
+which can become true while sibling Runs drain or train. The usual
+`completed` and `wait --until terminal` still wait for dstack resource release.
+The allocation remains active until all member process trees are gone.
+
+An uncertain admission requires read-only reconciliation of the allocation
+and its member manifests before any further admission. After verified task
+termination, reconcile missing Attempt receipts independently. Eligible
+Retries use a fresh Attempt and a single-Run allocation.

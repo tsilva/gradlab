@@ -13,16 +13,16 @@ FROM ${PYTHON_IMAGE} AS gpu
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV GRADLAB_PROJECT_ROOT=/root/gradlab
-ENV UV_PROJECT_ENVIRONMENT=/root/gradlab/.venv
+ENV GRADLAB_PROJECT_ROOT=/opt/gradlab-source
+ENV UV_PROJECT_ENVIRONMENT=/opt/gradlab-source/.venv
 ENV UV_LINK_MODE=copy
-ENV PATH="/root/gradlab/.venv/bin:${PATH}"
-ENV PYTHONPATH=/root/gradlab/src
+ENV PATH="/opt/gradlab-source/.venv/bin:${PATH}"
+ENV PYTHONPATH=/opt/gradlab-source/src
 ENV MPLCONFIGDIR=/tmp/matplotlib
-ENV WANDB_DIR=/root/gradlab/runs
-ENV WANDB_CACHE_DIR=/root/gradlab/runs/.wandb-cache
-ENV WANDB_CONFIG_DIR=/root/gradlab/runs/.wandb-config
-ENV WANDB_DATA_DIR=/root/gradlab/runs/.wandb-data
+ENV WANDB_DIR=/opt/gradlab-source/runs
+ENV WANDB_CACHE_DIR=/opt/gradlab-source/runs/.wandb-cache
+ENV WANDB_CONFIG_DIR=/opt/gradlab-source/runs/.wandb-config
+ENV WANDB_DATA_DIR=/opt/gradlab-source/runs/.wandb-data
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -37,7 +37,7 @@ RUN apt-get update \
 
 COPY --from=uv /uv /uvx /usr/local/bin/
 
-WORKDIR /root/gradlab
+WORKDIR /opt/gradlab-source
 
 COPY containers/train/gpu-linux-amd64.lock /tmp/gpu-linux-amd64.lock
 
@@ -74,7 +74,7 @@ RUN apt-get update \
         swig \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /root/gradlab
+WORKDIR /opt/gradlab-source
 
 COPY containers/train/train-dependencies-linux-amd64.lock /tmp/train-dependencies-linux-amd64.lock
 
@@ -86,7 +86,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         --no-deps \
         -r /tmp/train-dependencies-linux-amd64.lock \
     && printf '%s\n' \
-        '/root/gradlab/.venv/lib/python3.14/site-packages' \
+        '/opt/gradlab-source/.venv/lib/python3.14/site-packages' \
         > "${UV_PROJECT_ENVIRONMENT}/lib/python3.14/site-packages/gradlab-gpu.pth"
 
 FROM scratch AS dependency-overlay
@@ -100,7 +100,7 @@ FROM ${GPU_BASE} AS dependencies
 ARG BUILDKIT_SBOM_SCAN_STAGE=false
 
 ENV UV_PROJECT_ENVIRONMENT=/opt/gradlab-dependencies
-ENV PATH="/opt/gradlab-dependencies/bin:/root/gradlab/.venv/bin:${PATH}"
+ENV PATH="/opt/gradlab-dependencies/bin:/opt/gradlab-source/.venv/bin:${PATH}"
 
 COPY --link --from=dependency-overlay / /
 
@@ -152,13 +152,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM scratch AS runtime-overlay
 
 COPY --from=app-package /opt/gradlab /opt/gradlab
-COPY METRICS.md /root/gradlab/METRICS.md
-COPY src /root/gradlab/src
-COPY scripts /root/gradlab/scripts
-COPY experiments/goals /root/gradlab/experiments/goals
-COPY experiments/recipes /root/gradlab/experiments/recipes
-COPY experiments/tracking.yaml /root/gradlab/experiments/tracking.yaml
-COPY experiments/modal_eval.yaml /root/gradlab/experiments/modal_eval.yaml
+COPY METRICS.md /opt/gradlab-source/METRICS.md
+COPY src /opt/gradlab-source/src
+COPY scripts /opt/gradlab-source/scripts
+COPY experiments/goals /opt/gradlab-source/experiments/goals
+COPY experiments/recipes /opt/gradlab-source/experiments/recipes
+COPY experiments/tracking.yaml /opt/gradlab-source/experiments/tracking.yaml
+COPY experiments/modal_eval.yaml /opt/gradlab-source/experiments/modal_eval.yaml
 COPY --chmod=755 containers/train/gradlab /usr/local/bin/gradlab
 COPY --chmod=755 containers/train/entrypoint.sh /usr/local/bin/gradlab-container-entrypoint
 COPY --chmod=755 containers/train/smoke.py /usr/local/bin/gradlab-container-smoke
@@ -166,7 +166,7 @@ COPY --chmod=755 containers/train/vizdoom_smoke.py /usr/local/bin/gradlab-vizdoo
 
 FROM ${RUNTIME_BASE} AS runtime
 
-ENV PYTHONPATH=/root/gradlab/src:/opt/gradlab
+ENV PYTHONPATH=/opt/gradlab-source/src:/opt/gradlab
 
 COPY --link --from=runtime-overlay / /
 

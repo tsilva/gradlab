@@ -26,6 +26,7 @@ from gradlab.coordinator_connection import (
     ensure_coordinator_connection,
 )
 from gradlab.dstack_backend import (
+    TRAIN_SOURCE_DIRECTORY,
     TERMINAL_DSTACK_STATUSES,
     ComputeRequest,
     DstackBackend,
@@ -677,6 +678,10 @@ def _task_request(manifest: RunManifest, *, manifest_uri: str) -> TaskRequest:
         resources=DstackResources.from_manifest(manifest.compute.get("resources")),
         plain_env=plain_env,
         secret_bindings=bindings,
+        shared_manifest_sha256=(
+            canonical_json_sha256(manifest.to_dict()) if manifest.compute.get("shared_training") else None
+        ),
+        working_directory=str(manifest.compute.get("runtime_working_directory") or "/root/gradlab"),
         distillation_input_id=manifest.compute.get("distillation_input_id"),
         secret_env=(
             *_required_operator_environment(
@@ -833,6 +838,21 @@ def _finish_launch_command(
 
 
 def cmd_launch(args: argparse.Namespace) -> int:
+    from gradlab.dstack_backend import SharedTraining, validate_allocation_id
+    from gradlab.training_vault import WORKER_CAPABILITY, worker_context
+
+    allocation = getattr(args, "stage_shared_allocation", None)
+    shared_context = None
+    if allocation is not None:
+        allocation_id = validate_allocation_id(allocation[0])
+        shared_policy = SharedTraining.from_document(json.loads(allocation[1]))
+        if shared_policy.max_concurrent_runs < 2:
+            raise ValueError("Shared training requires a limit of at least two Runs")
+        if args.compute != "local" or not args.target or args.follow:
+            raise ValueError("Shared Attempts require an explicit local target and deferred observation")
+        shared_context = worker_context()
+        if shared_context is None:
+            raise OperatorConfigurationError("Shared training requires a finite brokered worker session")
     root = repository_root()
     source_sha = clean_git_source_sha(root)
     branch = current_git_branch(root)
@@ -889,6 +909,11 @@ def cmd_launch(args: argparse.Namespace) -> int:
     document = resolved_documents.effective
     checkpoint_eval_backend = str(document["train_config"]["checkpoint_eval_backend"])
     config = dict(document["train_config"])
+    if allocation is not None:
+        if checkpoint_eval_backend == "modal":
+            raise ValueError("Shared training requires local Checkpoint evaluation or none")
+        if (config.get("checkpoint_monitoring") or {}).get("enabled"):
+            raise ValueError("Shared training requires a separate Monitoring allocation calibration")
     env_provider = str(config["env_provider"])
     vizdoom_iwad = _bind_vizdoom_iwad_for_launch(
         env_provider=env_provider,
@@ -905,6 +930,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
         default_local_fleet=str(preflight_report["compute"]["local_fleet"]),
     )
     resources = DstackResources.from_manifest(preflight_report["compute"]["resources"])
+    if allocation is not None and resources.gpu != "1":
+        raise ValueError("Shared training requires one GPU")
     selected_compute, selected_offer = dstack_backend.select_compute(
         compute,
         resources=resources,
@@ -955,7 +982,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
     )
     run_id = new_run_id()
     attempt_id = new_attempt_id()
-    dstack_task = _task_name(run_id, attempt_id, initial=True)
+    dstack_task = allocation_id if allocation is not None else _task_name(run_id, attempt_id, initial=True)
     goal_slug = goal_path.parent.relative_to(root / "experiments" / "goals").as_posix()
     recipe_slug = recipe_path.stem
     goal_variant = dict(document["goal_variant"])
@@ -1023,14 +1050,15 @@ def cmd_launch(args: argparse.Namespace) -> int:
         "source_branch": branch,
         "runtime_workflow_run_id": release.workflow_run_id,
         "runtime_input_sha256": release.runtime_input_sha256,
+        "runtime_working_directory": TRAIN_SOURCE_DIRECTORY,
         "runtime_build_source_sha": release.runtime_build_source_sha,
         "submission_key": str(args.submission_key or ""),
     }
     if distillation_input_id is not None:
         manifest_compute["distillation_input_id"] = distillation_input_id
-    from gradlab.training_vault import WORKER_CAPABILITY, worker_context
-
-    vault_context = worker_context()
+    vault_context = shared_context if allocation is not None else worker_context()
+    if allocation is not None:
+        manifest_compute["shared_training"] = shared_policy.document()
     if vault_context is not None:
         manifest_compute["agent_vault"] = vault_context
         dstack_backend.environment[vault_context["secret_ref"]] = os.environ[WORKER_CAPABILITY]
@@ -1102,7 +1130,11 @@ def cmd_launch(args: argparse.Namespace) -> int:
     if vault_context is not None and args.json:
         print(json.dumps({"event": "vault_session_bound", "run_id": run_id, "attempt_id": attempt_id}), flush=True)
     manifest_uri = authority.control.uri(f"runs/{run_id}/manifest.json")
-    task = dstack_backend.submit(_task_request(manifest, manifest_uri=manifest_uri))
+    task = (
+        dstack_backend.submit(_task_request(manifest, manifest_uri=manifest_uri))
+        if allocation is None
+        else DstackTask(project=dstack_backend.project, name=dstack_task, status="staged")
+    )
     output = {
         "schema_version": 1,
         "run_id": run_id,
@@ -1531,6 +1563,12 @@ def _status(root: Path, run_id: str) -> dict[str, Any]:
         "dstack": dstack_value,
         "semantic": semantic,
         "attempt_terminal": attempt_terminal,
+        "shared_allocation": task_name if attempt["compute"].get("shared_training") else None,
+        "attempt_finalized": _run_completed(
+            semantic_terminal=semantic.get("terminal"),
+            attempt_terminal=attempt_terminal,
+            dstack_terminal=True,
+        ),
         "completed": _run_completed(
             semantic_terminal=semantic.get("terminal"),
             attempt_terminal=attempt_terminal,
@@ -2178,6 +2216,8 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     if _latest_attempt_terminal(state) is not None:
         raise RuntimeError("cannot cancel an attempt that already has a terminal receipt")
     task_name = str(attempt["compute"]["dstack_task"])
+    if args.abort and attempt["compute"].get("shared_training"):
+        raise ValueError("A shared dstack task cannot be aborted through an individual Run")
     request = authority.request_cancel(
         run_id=args.run_id,
         attempt_id=str(attempt["attempt_id"]),
@@ -2382,6 +2422,9 @@ def cmd_logs(args: argparse.Namespace) -> int:
         since=args.since,
     )
     lines = text.splitlines()
+    if attempt["compute"].get("shared_training"):
+        prefix = f"[{args.run_id}] "
+        lines = [line.split(prefix, 1)[1] for line in lines if prefix in line]
     if args.tail > 0:
         lines = lines[-args.tail :]
     print("\n".join(lines))
@@ -2391,6 +2434,8 @@ def cmd_logs(args: argparse.Namespace) -> int:
 def _manifest_only_submission(
     authority: RunAuthority,
     run_id: str,
+    *,
+    quiet_seconds: float = QUIESCENCE_SECONDS,
 ) -> RunManifest:
     state = authority.semantic_state(run_id)
     manifest_document = state.get("manifest")
@@ -2431,15 +2476,95 @@ def _manifest_only_submission(
         raise RuntimeError("run has public model state and cannot resume submission")
     created_at = parse_utc_datetime(str(manifest.created_at))
     quiet_for = (datetime.now(UTC) - created_at).total_seconds()
-    if quiet_for < QUIESCENCE_SECONDS:
+    if quiet_for < quiet_seconds:
         raise RuntimeError("manifest-only launch has not reached the 30-second quiescence interval")
     return manifest
+
+
+def cmd_submit_shared(args: argparse.Namespace) -> int:
+    from gradlab.dstack_backend import render_shared_task_config
+    from gradlab.dstack_backend import SharedTraining, validate_allocation_id
+    from gradlab.training_vault import selected
+
+    allocation = validate_allocation_id(args.allocation)
+    if not selected():
+        raise OperatorConfigurationError("Shared submission requires the approved training Vault route")
+    root = repository_root()
+    _, authority = _storage(root)
+    run_ids = [_require_run_id(value) for value in args.run]
+    if len(run_ids) < 2 or len(set(run_ids)) != len(run_ids):
+        raise ValueError("Shared submission requires distinct, staged Runs")
+    manifests = [
+        _manifest_only_submission(authority, run_id, quiet_seconds=0) for run_id in run_ids
+    ]
+    first = manifests[0]
+    policy = SharedTraining.from_document(first.compute.get("shared_training"))
+    if any(
+        manifest.compute.get("shared_training") != policy.document()
+        or manifest.compute.get("dstack_task") != allocation
+        or manifest.source_sha != first.source_sha
+        or manifest.compute.get("runtime_input_sha256") != first.compute.get("runtime_input_sha256")
+        for manifest in manifests
+    ):
+        raise ValueError("Each Attempt must bind the same allocation, policy, source and runtime")
+    backend, first_binding = _dstack_backend_for_attempt(root, authority, first.to_dict())
+    requests = []
+    for manifest in manifests:
+        binding = authority.coordinator_binding(manifest.run_id, manifest.attempt_id)
+        if (binding.coordinator_id, binding.project, binding.target) != (
+            first_binding.coordinator_id, first_binding.project, first_binding.target
+        ):
+            raise ValueError("Shared Attempts must bind the same coordinator and local fleet")
+        if (parse_utc_datetime(manifest.created_at).timestamp()
+                + int(manifest.compute["selected"]["max_duration_seconds"]) <= time.time()):
+            raise RuntimeError("A staged shared Attempt has exhausted its whole-task bound")
+        request = _task_request(
+            manifest,
+            manifest_uri=authority.control.uri(f"runs/{manifest.run_id}/manifest.json"),
+        )
+        expires = parse_utc_datetime(str(manifest.compute["agent_vault"]["expires_at"]))
+        if expires.timestamp() <= time.time() + request.compute.bounded_duration_seconds + 300:
+            raise RuntimeError("A staged worker session cannot cover its finite task bound")
+        requests.append(request)
+    render_shared_task_config(requests, policy=policy)
+    try:
+        backend.status(allocation)
+    except KeyError:
+        pass
+    else:
+        raise RuntimeError("Shared dstack task already exists; follow its member Runs")
+
+    # This create-only reservation is the one submission claim. A lost
+    # acknowledgement must never permit a second apply.
+    authority.control.put_json(
+        f"shared-training/{allocation}.json",
+        {
+            "schema_version": 1,
+            "allocation": allocation,
+            "coordinator_id": first_binding.coordinator_id,
+            "project": first_binding.project,
+            "target": first_binding.target,
+            "image": first.image_digest,
+            "policy": policy.document(),
+            "members": [
+                {"run_id": manifest.run_id, "attempt_id": manifest.attempt_id,
+                 "manifest_sha256": canonical_json_sha256(manifest.to_dict())}
+                for manifest in manifests
+            ],
+        },
+        create_only=True,
+    )
+    task = backend.submit_shared(requests, policy=policy)
+    print(json.dumps({"allocation": task.name, "status": task.status, "runs": run_ids}))
+    return 0
 
 
 def cmd_resume_submit(args: argparse.Namespace) -> int:
     root = repository_root()
     storage, authority = _storage(root)
     manifest = _manifest_only_submission(authority, args.run_id)
+    if manifest.compute.get("shared_training"):
+        raise ValueError("Submit a staged shared Attempt through its allocation")
     checkpoint_eval_backend = run_checkpoint_eval_backend(manifest)
     required = _required_operator_environment(checkpoint_eval_backend, manifest.tracking)
     missing = [name for name in required if not str(os.environ.get(name) or "").strip()]
@@ -2528,6 +2653,10 @@ def cmd_retry(args: argparse.Namespace) -> int:
     if expiry is not None and expiry > datetime.now(UTC):
         raise RuntimeError(f"the previous writer lease has not expired: {expiry.isoformat()}")
     if previous_task is None and attempt_terminal is None:
+        if previous_manifest.compute.get("shared_training") and authority.control.get_json_optional(
+            f"shared-training/{previous_manifest.compute['dstack_task']}.json"
+        ) is not None:
+            raise RuntimeError("Shared submission acknowledgement is uncertain; reconcile the allocation")
         created_at = parse_utc_datetime(str(previous_manifest.created_at))
         if (datetime.now(UTC) - created_at).total_seconds() < QUIESCENCE_SECONDS:
             raise RuntimeError(
@@ -2569,6 +2698,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
     attempt_id = new_attempt_id()
     task_name = _task_name(args.run_id, attempt_id, initial=False)
     compute = dict(previous["compute"])
+    compute.pop("shared_training", None)
     compute["dstack_task"] = task_name
     request_compute = _bound_retry_compute_request(
         compute,
@@ -2673,6 +2803,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
                 "source_branch": branch,
                 "runtime_workflow_run_id": release.workflow_run_id,
                 "runtime_input_sha256": release.runtime_input_sha256,
+                "runtime_working_directory": TRAIN_SOURCE_DIRECTORY,
                 "runtime_build_source_sha": release.runtime_build_source_sha,
             }
         )
@@ -2896,7 +3027,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     launch.add_argument("--json", action="store_true")
+    launch.add_argument("--stage-shared-allocation", nargs=2, metavar=("ID", "POLICY_JSON"),
+                        help=argparse.SUPPRESS)
     launch.set_defaults(func=cmd_launch)
+
+    shared = commands.add_parser("submit-shared", help="Submit the complete staged shared allocation.")
+    shared.add_argument("--allocation", required=True)
+    shared.add_argument("--run", action="append", required=True)
+    shared.set_defaults(func=cmd_submit_shared)
 
     operator_preflight = commands.add_parser(
         "operator-preflight",

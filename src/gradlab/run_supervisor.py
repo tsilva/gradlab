@@ -258,7 +258,11 @@ class RunSupervisor:
         self.storage = storage or RunStorageConfig.from_env()
         self.authority = authority or RunAuthority(self.storage, clock=self.clock)
         manifest_key = self.authority.control.key_from_uri(manifest_uri)
-        self.manifest = _manifest_from_document(self.authority.control.get_json(manifest_key))
+        document = self.authority.control.get_json(manifest_key)
+        expected = os.environ.get("GRADLAB_SHARED_MANIFEST_SHA256")
+        if expected is not None and canonical_json_sha256(document) != expected:
+            raise ValueError("Shared allocation member manifest failed its identity check")
+        self.manifest = _manifest_from_document(document)
         accepted_manifest_keys = {
             f"runs/{self.manifest.run_id}/manifest.json",
             f"runs/{self.manifest.run_id}/attempts/{self.manifest.attempt_id}/manifest.json",
