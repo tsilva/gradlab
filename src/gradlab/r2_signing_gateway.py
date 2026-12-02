@@ -24,6 +24,9 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 
 MAX_BODY_BYTES = 256 * 1024 * 1024
+UPSTREAM_SLOTS = 2
+MAX_SLOT_WAITERS = 4
+SLOT_WAIT_SECONDS = 8
 METHODS = frozenset({"GET", "HEAD", "PUT", "DELETE"})
 HOP_HEADERS = frozenset({
     "authorization", "proxy-authorization", "proxy-connection", "connection",
@@ -139,9 +142,20 @@ class GatewayServer(ThreadingHTTPServer):
             or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,62}", bucket)):
             raise ValueError("Expected one fixed R2 account and bucket")
         self.bucket, self.upstream = bucket, parsed.hostname
-        self.slots = threading.BoundedSemaphore(2)
+        self.slots = threading.BoundedSemaphore(UPSTREAM_SLOTS)
+        self.waiters = threading.BoundedSemaphore(MAX_SLOT_WAITERS)
         self.tls = ssl.create_default_context()
         super().__init__(address, GatewayHandler)
+
+    def acquire_upstream_slot(self) -> bool:
+        if self.slots.acquire(blocking=False):
+            return True
+        if not self.waiters.acquire(blocking=False):
+            return False
+        try:
+            return self.slots.acquire(timeout=SLOT_WAIT_SECONDS)
+        finally:
+            self.waiters.release()
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
@@ -167,7 +181,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def _request(self) -> None:
         connection = None
-        if not self.server.slots.acquire(blocking=False):
+        if not self.server.acquire_upstream_slot():
             self._error(503)
             return
         try:

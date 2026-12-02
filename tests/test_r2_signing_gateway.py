@@ -3,16 +3,20 @@ import io
 import threading
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+import boto3
 import pytest
+from botocore import UNSIGNED
 from botocore.auth import S3SigV4Auth, S3SigV4QueryAuth
 from botocore.awsrequest import AWSRequest
+from botocore.config import Config
 from botocore.credentials import Credentials
 
 from gradlab.r2_signing_gateway import (
-    GatewayServer, basic_credential, presigned_url, signed_headers, validate_target,
+    GatewayHandler, GatewayServer, basic_credential, presigned_url, signed_headers, validate_target,
 )
 
 
@@ -81,6 +85,96 @@ class FakeResponse:
 
     def read(self, size=-1):
         return self.body.read(size)
+
+
+def test_gateway_waits_for_an_upstream_slot_during_a_short_burst(monkeypatch):
+    busy = threading.Barrier(3)
+    release = threading.Event()
+    waiting = threading.Event()
+    handler = GatewayHandler.do_HEAD
+
+    def observe_request(self):
+        if self.path == "/models/lease":
+            waiting.set()
+        handler(self)
+
+    class Upstream:
+        def __init__(self, _host, **_kwargs):
+            pass
+
+        def request(self, _method, target, **_kwargs):
+            if target != "/models/lease":
+                busy.wait(timeout=3)
+                assert release.wait(timeout=3)
+
+        def getresponse(self):
+            return FakeResponse(200, b"", {"Content-Length": "0"})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(GatewayHandler, "do_HEAD", observe_request)
+    monkeypatch.setattr("gradlab.r2_signing_gateway.HTTPSConnection", Upstream)
+    server = GatewayServer(("127.0.0.1", 0), bucket="models", endpoint=f"https://{HOST}")
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    credentials = base64.b64encode(f"{ACCESS}:{SECRET}".encode()).decode()
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=f"http://127.0.0.1:{server.server_port}",
+        region_name="auto",
+        config=Config(
+            signature_version=UNSIGNED,
+            s3={"addressing_style": "path"},
+            retries={"total_max_attempts": 1},
+            connect_timeout=3,
+            read_timeout=5,
+            proxies={},
+        ),
+    )
+
+    def authorize(request, **_kwargs):
+        request.headers["Authorization"] = f"Basic {credentials}"
+
+    client.meta.events.register("before-send.s3.HeadObject", authorize)
+
+    def read(name):
+        return client.head_object(Bucket="models", Key=name)["ResponseMetadata"]["HTTPStatusCode"]
+
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            one = pool.submit(read, "first")
+            two = pool.submit(read, "second")
+            try:
+                busy.wait(timeout=3)
+                lease = pool.submit(read, "lease")
+                assert waiting.wait(timeout=3)
+                with pytest.raises(FutureTimeout):
+                    lease.result(timeout=0.2)
+            finally:
+                release.set()
+            assert [future.result(timeout=3) for future in (one, two, lease)] == [200, 200, 200]
+    finally:
+        client.close()
+        server.shutdown()
+        server.server_close()
+        serving.join(timeout=3)
+
+
+def test_gateway_rejects_work_when_its_waiting_budget_is_full(monkeypatch):
+    monkeypatch.setattr("gradlab.r2_signing_gateway.SLOT_WAIT_SECONDS", 0)
+    with GatewayServer(("127.0.0.1", 0), bucket="models", endpoint=f"https://{HOST}") as server:
+        assert server.acquire_upstream_slot()
+        assert server.acquire_upstream_slot()
+        try:
+            assert not server.acquire_upstream_slot()
+            for _ in range(4):
+                assert server.waiters.acquire(blocking=False)
+            assert not server.acquire_upstream_slot()
+        finally:
+            server.slots.release()
+            server.slots.release()
 
 
 @pytest.mark.parametrize("status", [200, 403, 412])

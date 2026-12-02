@@ -9,6 +9,9 @@ Resume uses the admitted reference; retry receives a fresh capability.
 
 Keep the fixed coordinator, original storage buckets, role separation,
 conditional-object semantics and publication guards. Missing access fails closed.
+Each R2 gateway permits two upstream requests. Up to four additional requests
+can wait for eight seconds before receiving HTTP 503. Requests wait before the
+gateway reads their bodies, which keeps buffering bounded under contention.
 `inventory` is read-only; `check` performs synthetic conditional storage writes and
 cleanup and needs explicit authorization. Neither should start training merely
 to verify access.
