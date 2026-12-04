@@ -2,17 +2,18 @@
 
 This campaign qualifies current launchable recipes independently for ordinary
 Super Mario Bros. Levels 1-1 through 8-3. The active Mario catalog keeps one
-goal and one canonical campaign recipe per published campaign checkpoint stage.
-Mixed-level and end-to-end experiments remain available in Git history.
+goal and one current launchable recipe per ordinary level. Historical campaign,
+mixed-level, and end-to-end recipes remain available in Git history.
 
 - New Mario per-level training and evaluation configurations default to
   max-pooling the last two emulator frames in each action repeat. Resolved
   Checkpoints retain their recorded observation preprocessing.
-- The pooled Level1-2 PPO+SIL research recipe is separate from campaign
-  qualification. It trains from scratch with a uniform distribution over
-  zero through 30 raw no-op frames. Its robustness evaluation uses ten held-out
-  episodes per delay, weights all 31 delays equally, and reports the zero-no-op
-  slice separately.
+- The default Level1-2 recipe uses pooled PPO+SIL and trains from scratch with
+  a uniform distribution over zero through 30 raw no-op frames. Its 100/100
+  early-stop rule opens at 29,360,128 transitions. The separate robustness
+  evaluation uses ten held-out episodes per delay, weights all 31 delays equally,
+  and reports the zero-no-op slice separately. The historical campaign checkpoint
+  retains its original recipe and evidence.
 - A recipe qualifies only after fresh training reaches at least 80 genuine
   level clears in a full latest rolling window of 100 completed target-origin
   episodes from that level's canonical start. Historical checkpoints and results

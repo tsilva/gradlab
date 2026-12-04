@@ -13,7 +13,6 @@ from gradlab.checkpoint_schedule import CheckpointSchedule
 
 ROOT = Path(__file__).resolve().parents[1]
 GOALS = ROOT / "experiments/goals/SuperMarioBros-Nes-v0"
-POOLED_RESEARCH_RECIPE = GOALS / "Level1-2/recipes/ppo-sil-pooled-fresh.yaml"
 LEVELS = tuple(
     f"Level{world}-{stage}"
     for world in range(1, 9)
@@ -28,7 +27,7 @@ def campaign_recipe(level):
     return directory / f"{name}.yaml"
 
 
-@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("level", [level for level in LEVELS if level != "Level1-2"])
 def test_campaign_recipe_preserves_full_start_and_separate_acceptance(level):
     resolved = compose_resolved_train_documents(
         GOALS / level / "_goal.yaml",
@@ -86,7 +85,7 @@ def test_campaign_covers_exactly_31_ordinary_levels_without_final_level():
     recipes = [campaign_recipe(level) for level in LEVELS]
     final_goal = GOALS / "Level8-4"
     assert set(GOALS.glob("Level[1-8]-[1-4]/recipes/*.yaml")) == {
-        *recipes, POOLED_RESEARCH_RECIPE,
+        *recipes,
         final_goal / "recipes/ppo.yaml", final_goal / "recipes/ppo-sil.yaml",
     }
     assert {path.parent.name for path in GOALS.glob("Level[1-8]-[1-4]/_goal.yaml")} == {
@@ -96,17 +95,29 @@ def test_campaign_covers_exactly_31_ordinary_levels_without_final_level():
     assert len(recipes) == len(LEVELS) == 31
 
 
-def test_pooled_research_recipe_keeps_inclusive_noops_and_separate_evaluation():
+def test_level1_2_default_keeps_pooled_noops_and_separate_evaluation():
     resolved = compose_resolved_train_documents(
-        GOALS / "Level1-2/_goal.yaml", POOLED_RESEARCH_RECIPE,
+        GOALS / "Level1-2/_goal.yaml", campaign_recipe("Level1-2"),
     )
-    config = resolved.effective["train_config"]
+    document = resolved.effective
+    config = document["train_config"]
     assert config["state"] == "Level1-2"
     assert config["max_pool_frames"] is True
     assert config["env_args"]["noop_reset_max"] == 30
     assert config["env_args"]["noop_reset_include_zero"] is True
     assert config["training_backend"]["config"]["sil"]["enabled"] is True
+    assert config["training_backend"]["config"]["ent_coef_final"] == 1.0e-4
+    assert config["timesteps"] == 33_554_432
+    clear_100 = config["early_stop"]["conditions"]["clear_100"]
+    assert clear_100["start_after_steps"] == 29_360_128
+    assert clear_100["threshold"] == 1.0
+    assert clear_100["action"] == "stop"
     assert config["checkpoint_eval_backend"] == "none"
+    assert document["goal"]["evaluation_mode"] == "evaluated"
+    assert document["goal"]["eval"]["episodes"] == 100
+    assert document["goal"]["eval"]["acceptance"] == [
+        {"metric": "eval/success/min", "operator": ">=", "threshold": 1.0}
+    ]
     assert not config.get("initialization")
     native_kwargs = provider_native_vec_kwargs(
         resolved.effective_training.environment, n_envs=1,

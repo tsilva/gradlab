@@ -8,10 +8,10 @@ performance, across-seed reliability, Acceptance or Promotion.
 
 ## Qualified recipes
 
-| Level | Canonical recipe | Retained checkpoint window | Metric/checkpoint step | Seed |
+| Level | Campaign recipe | Retained checkpoint window | Metric/checkpoint step | Seed |
 | --- | --- | --- | --- | --- |
 | Level1-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo.yaml) | 95/100 | 2,629,632 / 2,629,632 | 12 |
-| Level1-2 | [PPO](../goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo.yaml) | 84/100 | 3,301,376 / 3,301,376 | 12 |
+| Level1-2 | [Historical PPO](https://github.com/tsilva/gradlab/blob/d955dd5381ade4c63e075187922a09f0286eb27a/experiments/goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo.yaml) | 84/100 | 3,301,376 / 3,301,376 | 12 |
 | Level1-3 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level1-3/recipes/ppo.yaml) | 95/100 | 4,210,688 / 4,210,688 | 1801 |
 | Level1-4 | [PPO](../goals/SuperMarioBros-Nes-v0/Level1-4/recipes/ppo.yaml) | 80/100 | 2,121,728 / 2,121,728 | 12 |
 | Level2-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level2-1/recipes/ppo.yaml) | 90/100 | 7,012,352 / 7,012,352 | 12 |
@@ -119,10 +119,10 @@ post-training evaluation and Monitoring were disabled. No Acceptance or
 across-seed reliability claim is made.
 
 The [executed recipe](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo-train-clear-80.yaml)
-is consolidated into `ppo.yaml`. Its normalized training configuration and full
-resolved environment exactly match the immutable executed recipe. The competing
-launchable YAML is removed; historical source, checkpoints and shared presets
-remain available.
+was consolidated into the historical PPO campaign recipe. Its normalized
+training configuration and full resolved environment match the immutable
+executed recipe. The current [Level1-2 default](../goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo.yaml)
+uses pooled PPO+SIL and uniform 0–30 no-op starts for fresh training.
 
 <!-- additional-qualifications:start -->
 

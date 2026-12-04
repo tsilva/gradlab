@@ -415,14 +415,14 @@ class ConfigValidationTests(unittest.TestCase):
                     },
                 )
 
-        self.assertEqual(actor_critic_recipes, 65)
+        self.assertEqual(actor_critic_recipes, 64)
 
     def test_every_mario_campaign_recipe_disables_eval_and_preserves_its_clear_contract(self) -> None:
         mario_root = Path("experiments/goals/SuperMarioBros-Nes-v0")
-        research = mario_root / "Level1-2/recipes/ppo-sil-pooled-fresh.yaml"
-        recipes = sorted(set(mario_root.glob("Level[1-8]-[1-4]/recipes/*.yaml")) - {research})
+        pooled_default = mario_root / "Level1-2/recipes/ppo.yaml"
+        recipes = sorted(set(mario_root.glob("Level[1-8]-[1-4]/recipes/*.yaml")) - {pooled_default})
 
-        self.assertEqual(len(recipes), 33)
+        self.assertEqual(len(recipes), 32)
         for recipe_path in recipes:
             with self.subTest(recipe=recipe_path):
                 goal_path = recipe_path.parent.parent / "_goal.yaml"
@@ -538,7 +538,7 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(report.counts["json_files"], 0)
         self.assertGreaterEqual(report.counts["yaml_files"], 15)
         self.assertGreaterEqual(report.counts["goals"], 1)
-        self.assertEqual(report.counts["train_recipes"], 67)
+        self.assertEqual(report.counts["train_recipes"], 66)
         self.assertGreaterEqual(report.counts["env_configs"], 0)
         self.assertEqual(report.counts["benchmark_profiles"], 4)
         self.assertEqual(report.counts["workspace_manifests"], 1)
@@ -1006,15 +1006,14 @@ class ConfigValidationTests(unittest.TestCase):
         )
         self.assertEqual(document["train"]["environment"]["task"]["id"], "mario")
 
-    def test_level_1_2_preserves_qualified_ppo_and_no_progress_resets(self) -> None:
+    def test_level_1_2_pooled_default_preserves_no_progress_resets(self) -> None:
         recipe = self.MARIO_L12_GOAL.parent / "recipes/ppo.yaml"
         document = compose_train_document(self.MARIO_L12_GOAL, recipe)
         stalled_event = {"signal": "x", "operation": "unchanged_for", "steps": 300}
 
-        self.assertEqual(document["train_config"]["timesteps"], 50_000_000)
         self.assertEqual(
             document["train_config"]["training_backend"]["config"]["target_kl"],
-            0.16,
+            0.01,
         )
         self.assertEqual(document["train_config"]["state"], "Level1-2")
         self.assertEqual(document["train_config"]["task"]["events"]["stalled"], stalled_event)
