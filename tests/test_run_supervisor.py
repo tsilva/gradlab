@@ -78,7 +78,7 @@ SOURCE_SHA = "a" * 40
 BUILD_SOURCE_SHA = "f" * 40
 RUNTIME_INPUT_SHA256 = "e" * 64
 IMAGE = "docker:registry.example/gradlab@sha256:" + "b" * 64
-GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
+GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level2-3/_goal.yaml")
 RECIPE = GOAL.parent / "recipes" / "ppo.yaml"
 
 
@@ -144,7 +144,7 @@ class RunSupervisorTests(unittest.TestCase):
         contract_config["checkpoint_eval_backend"] = "modal"
         contract_document["train_config"] = contract_config
         contract_document["goal_variant"] = build_goal_variant_descriptor(
-            goal_slug="SuperMarioBros-Nes-v0/Level1-1",
+            goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             source_sha=SOURCE_SHA,
             authored_goal=load_goal_contract(GOAL, Path.cwd()),
             effective_goal=dict(document["goal"]),
@@ -173,7 +173,7 @@ class RunSupervisorTests(unittest.TestCase):
             created_at=utc_now(),
             source_sha=SOURCE_SHA,
             image_digest=IMAGE,
-            goal_slug="SuperMarioBros-Nes-v0/Level1-1",
+            goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             goal_sha256=str(document["train_config"]["effective_goal_contract_sha256"]),
             recipe_slug="ppo",
             recipe_sha256=canonical_json_sha256(portable_recipe),
@@ -210,8 +210,8 @@ class RunSupervisorTests(unittest.TestCase):
                 "run_id": self.run_id,
                 "entity": "entity",
                 "project": "project",
-                "display_name": f"Level1-1__ppo__s123__{self.run_id[5:13]}",
-                "group": "cohort::SuperMarioBros-Nes-v0/Level1-1::ppo::base",
+                "display_name": f"Level2-3__ppo__s123__{self.run_id[5:13]}",
+                "group": "cohort::SuperMarioBros-Nes-v0/Level2-3::ppo::base",
                 "url": f"https://wandb.ai/entity/project/runs/{self.run_id}",
             },
             modal={
@@ -613,7 +613,7 @@ class RunSupervisorTests(unittest.TestCase):
         contract_config["checkpoint_eval_backend"] = "none"
         contract_document["train_config"] = contract_config
         contract_document["goal_variant"] = build_goal_variant_descriptor(
-            goal_slug="SuperMarioBros-Nes-v0/Level1-1",
+            goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             source_sha=SOURCE_SHA,
             authored_goal=load_goal_contract(GOAL, Path.cwd()),
             effective_goal=dict(document["goal"]),
@@ -1706,18 +1706,18 @@ class RunSupervisorTests(unittest.TestCase):
         supervisor = self.supervisor()
         with patch("gradlab.run_supervisor.verify_rom_file"):
             supervisor.materialize()
-        self.assertEqual(supervisor.train_config["timesteps"], 16_777_216)
+        self.assertEqual(supervisor.train_config["timesteps"], 50_000_000)
         self.assertEqual(supervisor.train_config["checkpoint_freq"], 0)
         self.assertEqual(len(supervisor.train_config["checkpoint_steps"]), 9)
         self.assertEqual(supervisor.train_config["n_envs"], 16)
         self.assertEqual(supervisor.train_config["run_name"], self.run_id)
         self.assertEqual(
             supervisor.train_config["wandb_display_name"],
-            f"Level1-1__ppo__s123__{self.run_id[5:13]}",
+            f"Level2-3__ppo__s123__{self.run_id[5:13]}",
         )
         self.assertEqual(
             supervisor.train_config["wandb_group"],
-            "cohort::SuperMarioBros-Nes-v0/Level1-1::ppo::base",
+            "cohort::SuperMarioBros-Nes-v0/Level2-3::ppo::base",
         )
         self.assertEqual(supervisor.train_config["recipe_overrides"], [])
         self.assertEqual(supervisor.train_config["recipe_variant_id"], "base")
@@ -1736,7 +1736,7 @@ class RunSupervisorTests(unittest.TestCase):
 
     def test_materializes_launch_time_recipe_variant_metadata(self) -> None:
         supervisor = self.supervisor()
-        overrides = ("train.timesteps=50000000",)
+        overrides = ("train.timesteps=60000000",)
         resolved_documents = compose_resolved_train_documents(
             GOAL,
             RECIPE,
@@ -1750,7 +1750,7 @@ class RunSupervisorTests(unittest.TestCase):
         contract_config["checkpoint_eval_backend"] = "modal"
         contract_document["train_config"] = contract_config
         contract_document["goal_variant"] = build_goal_variant_descriptor(
-            goal_slug="SuperMarioBros-Nes-v0/Level1-1",
+            goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             source_sha=SOURCE_SHA,
             authored_goal=load_goal_contract(GOAL, Path.cwd()),
             effective_goal=dict(document["goal"]),
@@ -1799,7 +1799,7 @@ class RunSupervisorTests(unittest.TestCase):
             status="accepted",
             episode_results=[
                 {
-                    "start_state": "Level1-1",
+                    "start_state": "Level2-3",
                     "return": 1.0,
                     "steps": 1,
                     "outcome": "success",
@@ -1841,7 +1841,7 @@ class RunSupervisorTests(unittest.TestCase):
                 status="rejected",
                 episode_results=[
                     {
-                        "start_state": "Level1-1",
+                        "start_state": "Level2-3",
                         "return": 0.0,
                         "steps": 1,
                         "outcome": "failure",

@@ -90,7 +90,8 @@ SOURCE_SHA = "a" * 40
 BUILD_SOURCE_SHA = "f" * 40
 RUNTIME_INPUT_SHA256 = "e" * 64
 IMAGE_REF = "docker:registry.example/gradlab-certification@sha256:" + "b" * 64
-GOAL_PATH = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
+# Certification exercises a PPO recipe with matching train and evaluation reset semantics.
+GOAL_PATH = Path("experiments/goals/SuperMarioBros-Nes-v0/Level2-3/_goal.yaml")
 RECIPE_PATH = GOAL_PATH.parent / "recipes" / "ppo.yaml"
 DEFAULT_SCENARIOS = (
     "full-lifecycle",
@@ -595,7 +596,7 @@ class CertificationFixture:
             created_at=self.clock.utc_now(),
             source_sha=SOURCE_SHA,
             image_digest=IMAGE_REF,
-            goal_slug="SuperMarioBros-Nes-v0/Level1-1",
+            goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             goal_sha256=str(self.composed["train_config"]["effective_goal_contract_sha256"]),
             recipe_slug="ppo",
             recipe_sha256=canonical_json_sha256(self.recipe_document),
