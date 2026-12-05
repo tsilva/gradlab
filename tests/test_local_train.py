@@ -86,12 +86,12 @@ def test_local_train_parser_exposes_only_rom_path() -> None:
 
 
 def test_builtin_recipe_reference_resolves_goal_and_recipe() -> None:
-    source = resolve_recipe_source("SuperMarioBros-Nes-v0/Level1-1/ppo")
+    source = resolve_recipe_source("SuperMarioBros-Nes-v0/Level1-1/ppo_sil")
 
-    assert source.reference == "SuperMarioBros-Nes-v0/Level1-1/ppo"
+    assert source.reference == "SuperMarioBros-Nes-v0/Level1-1/ppo_sil"
     assert source.goal_path.name == "_goal.yaml"
     assert source.goal_path.parent.name == "Level1-1"
-    assert source.recipe_path.name == "ppo.yaml"
+    assert source.recipe_path.name == "ppo_sil.yaml"
     assert source.recipe_path.parent.name == "recipes"
 
 
@@ -102,20 +102,21 @@ def test_local_recipe_path_infers_owning_goal() -> None:
     assert source.repository_root == Path.cwd()
 
 
-def test_level1_1_uses_the_standard_mario_ppo_contract() -> None:
-    source = resolve_recipe_source("SuperMarioBros-Nes-v0/Level1-1/ppo")
+def test_level1_1_uses_the_standard_mario_ppo_sil_contract() -> None:
+    source = resolve_recipe_source("SuperMarioBros-Nes-v0/Level1-1/ppo_sil")
     from gradlab.recipe_documents import compose_train_document
 
     document = compose_train_document(source.goal_path, source.recipe_path)
     config = document["train_config"]
     backend = config["training_backend"]
 
-    assert config["timesteps"] == 16_777_216
+    assert config["timesteps"] == 33_554_432
     assert config["n_envs"] == 16
     assert backend["id"] == "gradlab.ppo"
     assert backend["config"]["precision"] == "fp32"
     assert backend["config"]["execution_profile"] == "sb3-parity"
-    assert backend["config"]["batch_size"] == 512
+    assert backend["config"]["batch_size"] == 256
+    assert backend["config"]["sil"]["enabled"]
     assert config["checkpoint_eval_backend"] == "none"
     assert config["early_stop"]["conditions"]["clear_100"]["outcome"] == "success"
     assert config["reward_shape"] == "speedrun-v1"
@@ -414,7 +415,7 @@ def test_local_mario_train_binds_registered_rom_cache(
         assert (
             main(
                 [
-                    "SuperMarioBros-Nes-v0/Level1-1/ppo",
+                    "SuperMarioBros-Nes-v0/Level1-1/ppo_sil",
                     "--runs-dir",
                     str(tmp_path),
                     "--run-name",
@@ -484,7 +485,7 @@ def test_local_mario_train_uses_direct_rom_without_registry_or_cache_mutation(
         assert (
             main(
                 [
-                    "SuperMarioBros-Nes-v0/Level1-1/ppo",
+                    "SuperMarioBros-Nes-v0/Level1-1/ppo_sil",
                     "--rom-path",
                     str(rom),
                     "--runs-dir",
@@ -627,7 +628,7 @@ def test_local_mario_direct_rom_failure_precedes_run_creation(tmp_path: Path) ->
     ):
         main(
             [
-                "SuperMarioBros-Nes-v0/Level1-1/ppo",
+                "SuperMarioBros-Nes-v0/Level1-1/ppo_sil",
                 "--rom-path",
                 str(rom),
                 "--runs-dir",
@@ -652,7 +653,7 @@ def test_local_mario_train_rejects_missing_rom_before_creating_run(
     ):
         main(
             [
-                "SuperMarioBros-Nes-v0/Level1-1/ppo",
+                "SuperMarioBros-Nes-v0/Level1-1/ppo_sil",
                 "--runs-dir",
                 str(tmp_path),
                 "--run-name",

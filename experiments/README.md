@@ -155,8 +155,9 @@ remains ineligible for Acceptance. Monitoring remains a separate opt-in campaign
 The [historical Level1-3 diagnostic](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-3/recipes/go-explore-route-diagnostic.yaml)
 defined Go-Explore route search bounded to one million environment transitions,
 with automatic Acceptance evaluation disabled. It remains available at that
-source revision. The current Level1-3 directory keeps the
-[qualified PPO recipe with SIL](goals/SuperMarioBros-Nes-v0/Level1-3/recipes/ppo.yaml).
+source revision. Level1-3 uses the
+[shared pooled PPO+SIL default](recipes/_presets/mario-uniform-noop-ppo-sil.yaml)
+with levels 1-1, 1-2, 1-4, and 2-1.
 
 Go-Explore checkpoint exports support portable route graphs and emulator snapshots
 for replay and PPO diagnostics. Verify a candidate route from the original level

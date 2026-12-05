@@ -6,15 +6,19 @@ in the latest full window of 100 completed episodes, preferring 100/100 within
 the declared bounds. These observations do not establish frozen-checkpoint
 performance, across-seed reliability, Acceptance or Promotion.
 
+The audit sections describe the recipe defaults at the time of the campaign.
+Levels 1-1, 1-2, 1-3, 1-4, and 2-1 now use the
+[shared pooled PPO+SIL preset](../recipes/_presets/mario-uniform-noop-ppo-sil.yaml).
+
 ## Qualified recipes
 
 | Level | Campaign recipe | Retained checkpoint window | Metric/checkpoint step | Seed |
 | --- | --- | --- | --- | --- |
-| Level1-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo.yaml) | 95/100 | 2,629,632 / 2,629,632 | 12 |
+| Level1-1 | [Historical PPO](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo-train-clear-80.yaml) | 95/100 | 2,629,632 / 2,629,632 | 12 |
 | Level1-2 | [Historical PPO](https://github.com/tsilva/gradlab/blob/d955dd5381ade4c63e075187922a09f0286eb27a/experiments/goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo.yaml) | 84/100 | 3,301,376 / 3,301,376 | 12 |
-| Level1-3 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level1-3/recipes/ppo.yaml) | 95/100 | 4,210,688 / 4,210,688 | 1801 |
-| Level1-4 | [PPO](../goals/SuperMarioBros-Nes-v0/Level1-4/recipes/ppo.yaml) | 80/100 | 2,121,728 / 2,121,728 | 12 |
-| Level2-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level2-1/recipes/ppo.yaml) | 90/100 | 7,012,352 / 7,012,352 | 12 |
+| Level1-3 | [Historical PPO + SIL](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-3/recipes/ppo-sil-train-clear-80.yaml) | 95/100 | 4,210,688 / 4,210,688 | 1801 |
+| Level1-4 | [Historical PPO](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-4/recipes/ppo-train-clear-80.yaml) | 80/100 | 2,121,728 / 2,121,728 | 12 |
+| Level2-1 | [Historical PPO](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level2-1/recipes/ppo-train-clear-80.yaml) | 90/100 | 7,012,352 / 7,012,352 | 12 |
 | Level2-2 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level2-2/recipes/ppo.yaml) | 84/100 | 7,155,712 / 7,155,712 | 1801 |
 | Level2-3 | [PPO](../goals/SuperMarioBros-Nes-v0/Level2-3/recipes/ppo.yaml) | 90/100 | 3,424,256 / 3,424,256 | 12 |
 | Level2-4 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level2-4/recipes/ppo.yaml) | 95/100 | 15,142,912 / 15,142,912 | 2801 |
@@ -121,7 +125,7 @@ across-seed reliability claim is made.
 The [executed recipe](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo-train-clear-80.yaml)
 was consolidated into the historical PPO campaign recipe. Its normalized
 training configuration and full resolved environment match the immutable
-executed recipe. The current [Level1-2 default](../goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo.yaml)
+executed recipe. The current [Level1-2 default](../goals/SuperMarioBros-Nes-v0/Level1-2/recipes/ppo_sil.yaml)
 uses pooled PPO+SIL and uniform 0–30 no-op starts for fresh training.
 
 <!-- additional-qualifications:start -->

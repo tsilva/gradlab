@@ -1,7 +1,6 @@
 defaults:
-- ../../../../recipes/_presets/mario-actor-sil-ppo@_global_
+- mario-actor-sil-ppo@_global_
 - _self_
-recipe_id: ppo
 description: Fresh pooled PPO+SIL with uniformly sampled 0–30 no-op starts.
 reward_shape: speedrun-v1
 seeds: [13]

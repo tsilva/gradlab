@@ -23,6 +23,7 @@ from gradlab.benchmark_profiles import (
     find_benchmark_profile,
     load_benchmark_profiles,
     ppo_backend_command_contract,
+    prepare_ppo_backend_benchmark_recipe,
 )
 from gradlab.cli_parser import ExactArgumentParser
 from gradlab.env import default_run_dir
@@ -61,11 +62,13 @@ def _execution_commands(
     for command in commands:
         config = json.loads(command.stdin or "{}")
         config["runs_dir"] = runs_dir
+        prepare_materialized = None
         if profile.kind == "ppo_backend_comparison":
             goal_file, recipe_file, recipe_overrides = ppo_backend_command_contract(
                 profile.payload,
                 command.label,
             )
+            prepare_materialized = prepare_ppo_backend_benchmark_recipe
         elif profile.kind == "train_loop_throughput":
             goal_file = str(profile.payload["goal_file"])
             recipe_file = str(profile.payload["recipe_file"])
@@ -80,6 +83,7 @@ def _execution_commands(
             Path(goal_file),
             Path(recipe_file),
             recipe_overrides=recipe_overrides,
+            prepare_materialized=prepare_materialized,
             source_sha=source_commit,
         )
         recipe_document = build_recipe_document(

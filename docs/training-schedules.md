@@ -45,13 +45,14 @@ sampling fraction, and the maximum collected length per lane episode. The replay
 seed defaults to the training seed. If a provider exposes an action eligibility
 signal, set `control_signal` and its integer `control_value` together. Return
 targets still include rewards on every step. Absent or disabled SIL uses the
-base update. For Mario Level1-3 and Level2-2, each canonical `ppo` recipe enables
-actor-only SIL with its qualified seed 1801 configuration and finite training budget.
+base update. Mario's `ppo_sil.yaml` defaults for Levels 1-1 through 1-4 and
+2-1 share actor-only SIL, frame max-pooling, and uniform 0–30 no-op starts.
+Level2-2's `ppo.yaml` also enables actor-only SIL.
 Training qualification does not establish Acceptance; see the
 [qualification report](../experiments/reports/smb-per-level-recipe-qualification.md).
 
 ```sh
-gradlab train SuperMarioBros-Nes-v0/Level1-3/ppo --seed 1801 --no-wandb
+gradlab train SuperMarioBros-Nes-v0/Level1-3/ppo_sil --seed 4401 --no-wandb
 ```
 
 ## Checkpoint schedules

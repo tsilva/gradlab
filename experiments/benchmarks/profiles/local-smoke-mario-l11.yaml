@@ -3,7 +3,7 @@ name: local-smoke-mario-l11
 kind: local_smoke
 description: Tiny dstack local training and durable-result smoke on Mario Level1-1.
 goal_file: experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml
-recipe_file: experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo.yaml
+recipe_file: experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo_sil.yaml
 seed: 123
 max_duration: 30m
 recipe_overrides:

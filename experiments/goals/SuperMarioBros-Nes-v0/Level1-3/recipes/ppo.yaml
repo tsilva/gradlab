@@ -1,6 +1,0 @@
-defaults:
-- ../../../../recipes/_presets/mario-campaign-ppo-sil@_global_
-- _self_
-recipe_id: ppo
-description: Fresh actor-only SIL plus PPO training screen for {{ goal_id }}, preferring 100 genuine clears
-  in the latest 100 target episodes, with a retained 80-clear fallback when progress stalls.

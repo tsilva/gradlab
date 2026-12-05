@@ -8,12 +8,12 @@ mixed-level, and end-to-end recipes remain available in Git history.
 - New Mario per-level training and evaluation configurations default to
   max-pooling the last two emulator frames in each action repeat. Resolved
   Checkpoints retain their recorded observation preprocessing.
-- The default Level1-2 recipe uses pooled PPO+SIL and trains from scratch with
-  a uniform distribution over zero through 30 raw no-op frames. Its 100/100
-  early-stop rule opens at 29,360,128 transitions. The separate robustness
-  evaluation uses ten held-out episodes per delay, weights all 31 delays equally,
-  and reports the zero-no-op slice separately. The historical campaign checkpoint
-  retains its original recipe and evidence.
+- Levels 1-1, 1-2, 1-3, 1-4, and 2-1 share one fresh pooled PPO+SIL preset.
+  Their goals select the stage start. Training samples uniformly over zero
+  through 30 raw no-op frames, and the 100/100 early-stop rule opens at
+  29,360,128 transitions. The separate checkpoint-selection panel uses ten
+  episodes per delay and reports the zero-no-op subset. Historical campaign
+  checkpoints retain their original recipes and evidence.
 - A recipe qualifies only after fresh training reaches at least 80 genuine
   level clears in a full latest rolling window of 100 completed target-origin
   episodes from that level's canonical start. Historical checkpoints and results
@@ -75,7 +75,8 @@ For one configured canonical start, it is the fraction of clears among that
 start's latest 100 genuine completed target-origin episodes. Its minimum is
 across starts, not across the binary episode outcomes. Threshold `0.8` therefore
 means at least 80/100; threshold `1.0` requires 100 consecutive clears. The
-campaign recipes stop at `clear_100`, observe `clear_80`, and permit a neutral
+campaign recipes with the 80-clear fallback stop at `clear_100`, observe
+`clear_80`, and permit a neutral
 plateau stop only after reaching 80/100. The plateau requires 1,048,576
 transitions without a 0.01 improvement in the best mature fraction. Checkpoint
 thresholds retain 80/100, 90/100, 95/100 and 100/100 fallbacks within the declared

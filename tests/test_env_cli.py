@@ -22,7 +22,7 @@ from gradlab.recipe_documents import compose_train_document
 
 MARIO_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
 MARIO_RECIPE = Path(
-    "experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo.yaml"
+    "experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo_sil.yaml"
 )
 
 

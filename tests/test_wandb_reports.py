@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FAMILY_ROOT = ROOT / "experiments" / "goals" / "SuperMarioBros-Nes-v0"
 LEVEL1_1_GOAL = FAMILY_ROOT / "Level1-1" / "_goal.yaml"
 MARIO_RECIPE = (
-    ROOT / "experiments" / "goals" / "SuperMarioBros-Nes-v0" / "Level1-1" / "recipes" / "ppo.yaml"
+    ROOT / "experiments" / "goals" / "SuperMarioBros-Nes-v0" / "Level1-1" / "recipes" / "ppo_sil.yaml"
 )
 
 

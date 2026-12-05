@@ -94,7 +94,7 @@ on one single-GPU host.
 
 ```bash
 gradlab experiment launch \
-  --recipe-file experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo.yaml \
+  --recipe-file experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo_sil.yaml \
   --compute local
 
 gradlab experiment status --run <gradlab-run-id> --json

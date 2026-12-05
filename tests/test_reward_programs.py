@@ -11,7 +11,7 @@ from gradlab.reward_programs import validate_reward_shape_catalog
 
 
 MARIO_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
-MARIO_RECIPE = MARIO_GOAL.parent / "recipes/ppo.yaml"
+MARIO_RECIPE = MARIO_GOAL.parent / "recipes/ppo_sil.yaml"
 BREAKOUT_GOAL = Path("experiments/goals/Breakout-Atari2600-v0/FirstWall/_goal.yaml")
 BREAKOUT_RECIPE = BREAKOUT_GOAL.parent / "recipes/ppo.yaml"
 VIZDOOM_GOAL = Path("experiments/goals/VizdoomBasic-v1/_goal.yaml")
@@ -57,7 +57,6 @@ def test_mario_level_recipes_select_the_declared_reward_shape() -> None:
     recipes = sorted(goal_root.glob("Level[1-8]-[1-4]/recipes/*.yaml"))
     assert recipes
     sft_variants = {
-        "Level1-3/recipes/ppo.yaml",
         "Level2-2/recipes/ppo.yaml",
         "Level2-4/recipes/ppo.yaml",
         "Level3-3/recipes/ppo.yaml",

@@ -20,9 +20,25 @@ recipe_overrides:
 cases:
 - name: mario
   goal_file: experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml
-  recipe_file: experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo.yaml
+  recipe_file: experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo_sil.yaml
   recipe_overrides:
   - train.timesteps=65536
+  # Keep the original plain PPO workload comparable across both backends.
+  - train.environment.env_config.env_args.noop_reset_max=0
+  - train.environment.env_config.env_args.noop_reset_include_zero=false
+  - train.policy_model.share_features_extractor=true
+  - train.backend.config.sil=null
+  - train.backend.config.bootstrap_truncations=true
+  - train.backend.config.ent_coef_schedule_timesteps=4000000
+  - train.backend.config.gamma=0.9
+  - train.backend.config.vf_coef=1.0
+  - train.backend.config.normalize_advantage=false
+  - train.backend.config.n_steps=512
+  - train.backend.config.batch_size=512
+  - train.backend.config.n_epochs=10
+  - train.backend.config.learning_rate=0.00015
+  - train.backend.config.clip_range=0.15
+  - train.backend.config.target_kl=0.16
 - name: breakout
   goal_file: experiments/goals/Breakout-Atari2600-v0/FirstWall/_goal.yaml
   recipe_file: experiments/goals/Breakout-Atari2600-v0/FirstWall/recipes/ppo.yaml

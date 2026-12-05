@@ -36,7 +36,7 @@ class ConfigValidationTests(unittest.TestCase):
     BREAKOUT_RECIPE = BREAKOUT_GOAL.parent / "recipes/ppo.yaml"
     MARIO_L11_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
     MARIO_L12_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-2/_goal.yaml")
-    MARIO_L13_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-3/_goal.yaml")
+    MARIO_POOLED_LEVELS = ("Level1-1", "Level1-2", "Level1-3", "Level1-4", "Level2-1")
     MARIO_SINGLE_RECIPES = MARIO_L11_GOAL.parent / "recipes"
     VIZDOOM_BASIC_GOAL = Path("experiments/goals/VizdoomBasic-v1/_goal.yaml")
     VIZDOOM_BASIC_RECIPE = VIZDOOM_BASIC_GOAL.parent / "recipes/ppo.yaml"
@@ -151,7 +151,7 @@ class ConfigValidationTests(unittest.TestCase):
 
     def test_recipe_preset_allowlist_is_independent_of_current_directory(self) -> None:
         goal = self.MARIO_L11_GOAL.resolve()
-        recipe = (self.MARIO_SINGLE_RECIPES / "ppo.yaml").resolve()
+        recipe = (self.MARIO_SINGLE_RECIPES / "ppo_sil.yaml").resolve()
         previous = Path.cwd()
         with tempfile.TemporaryDirectory() as temporary:
             try:
@@ -159,7 +159,7 @@ class ConfigValidationTests(unittest.TestCase):
                 document = compose_train_document(goal, recipe)
             finally:
                 os.chdir(previous)
-        self.assertEqual(document["recipe_id"], "ppo")
+        self.assertEqual(document["recipe_id"], "ppo_sil")
 
     def test_launchable_recipe_can_inherit_its_required_description(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -340,55 +340,45 @@ class ConfigValidationTests(unittest.TestCase):
     def test_materialized_recipe_rejects_missing_provider_constructor_arg(self) -> None:
         document = compose_train_document(
             self.MARIO_L11_GOAL,
-            self.MARIO_SINGLE_RECIPES / "ppo.yaml",
+            self.MARIO_SINGLE_RECIPES / "ppo_sil.yaml",
         )
         document["train_config"]["env_args"].pop("frame_stack")
 
         with self.assertRaisesRegex(ValueError, "missing explicit.*frame_stack"):
             validate_materialized_train_recipe(document, label="recipe")
 
-    def test_level1_3_recipe_prefers_100_and_preserves_80_plateau_fallback(
-        self,
-    ) -> None:
-        document = compose_train_document(
-            self.MARIO_L13_GOAL,
-            self.MARIO_L13_GOAL.parent / "recipes/ppo.yaml",
-        )
-
-        train_config = document["train_config"]
-        self.assertEqual(document["recipe_id"], "ppo")
-        self.assertEqual(train_config["checkpoint_eval_backend"], "none")
-        self.assertNotIn("stop_on_acceptance", train_config)
-        self.assertEqual(
-            set(train_config["early_stop"]["conditions"]),
-            {"clear_100", "clear_80", "qualified_plateau"},
-        )
-        self.assertEqual(
-            train_config["early_stop"]["conditions"]["clear_100"],
-            {
-                "metric": "train/success/min",
-                "trigger": "threshold",
-                "outcome": "success",
-                "action": "stop",
-                "patience_steps": 0,
-                "operator": ">=",
-                "progress_baseline": 0.0,
-                "threshold": 1.0,
-            },
-        )
-
-    def test_qualified_level1_1_ppo_preserves_common_config(self) -> None:
-        ppo = compose_train_document(self.MARIO_L11_GOAL, self.MARIO_SINGLE_RECIPES / "ppo.yaml")
-        self.assertEqual(ppo["recipe_id"], "ppo")
-        config = ppo["train_config"]
-        self.assertEqual(config["training_backend"]["id"], "gradlab.ppo")
-        self.assertEqual(config["training_backend"]["config"]["execution_profile"], "sb3-parity")
-        self.assertEqual(config["training_backend"]["config"]["precision"], "fp32")
-        self.assertEqual(config["timesteps"], 16_777_216)
-        self.assertEqual(config["tracking"]["backend"], "mlflow")
-        self.assertEqual(config["tracking"]["delivery"], "online")
-        self.assertEqual(list(self.MARIO_SINGLE_RECIPES.glob("*.yaml")),
-                         [self.MARIO_SINGLE_RECIPES / "ppo.yaml"])
+    def test_mario_pooled_defaults_share_training_settings_and_select_each_stage(self) -> None:
+        reference = compose_train_document(
+            self.MARIO_L12_GOAL, self.MARIO_L12_GOAL.parent / "recipes/ppo_sil.yaml",
+        )["train_config"]
+        mario_root = self.MARIO_L12_GOAL.parent.parent
+        for level in self.MARIO_POOLED_LEVELS:
+            with self.subTest(level=level):
+                goal = mario_root / level / "_goal.yaml"
+                recipe = goal.parent / "recipes/ppo_sil.yaml"
+                self.assertEqual(list(recipe.parent.glob("*.yaml")), [recipe])
+                document = compose_train_document(goal, recipe)
+                self.assertEqual(document["recipe_id"], "ppo_sil")
+                self.assertEqual(document["seeds"], [13])
+                config = document["train_config"]
+                self.assertEqual(config["state"], level)
+                self.assertEqual(config["checkpoint_eval_environment"]["state"], level)
+                for key in ("training_backend", "policy_model", "env_args", "task", "early_stop",
+                            "checkpoint_steps", "timesteps"):
+                    self.assertEqual(config[key], reference[key], key)
+                self.assertTrue(config["max_pool_frames"])
+                self.assertTrue(config["env_args"]["noop_reset_include_zero"])
+                self.assertEqual(config["env_args"]["noop_reset_max"], 30)
+                self.assertEqual(config["checkpoint_eval_backend"], "none")
+                self.assertNotIn("stop_on_acceptance", config)
+                self.assertEqual(config["tracking"]["backend"], "mlflow")
+                self.assertEqual(config["tracking"]["delivery"], "online")
+        self.assertTrue(reference["training_backend"]["config"]["sil"]["enabled"])
+        self.assertEqual(reference["timesteps"], 33_554_432)
+        conditions = reference["early_stop"]["conditions"]
+        self.assertEqual(set(conditions), {"clear_100"})
+        self.assertEqual(conditions["clear_100"]["threshold"], 1.0)
+        self.assertEqual(conditions["clear_100"]["start_after_steps"], 29_360_128)
 
     def test_every_actor_critic_recipe_declares_explicit_policy_model(self) -> None:
         recipes = sorted(Path("experiments/goals").glob("**/recipes/*.yaml"))
@@ -419,10 +409,12 @@ class ConfigValidationTests(unittest.TestCase):
 
     def test_every_mario_campaign_recipe_disables_eval_and_preserves_its_clear_contract(self) -> None:
         mario_root = Path("experiments/goals/SuperMarioBros-Nes-v0")
-        pooled_default = mario_root / "Level1-2/recipes/ppo.yaml"
-        recipes = sorted(set(mario_root.glob("Level[1-8]-[1-4]/recipes/*.yaml")) - {pooled_default})
+        recipes = sorted(
+            path for path in mario_root.glob("Level[1-8]-[1-4]/recipes/*.yaml")
+            if path.parent.parent.name not in self.MARIO_POOLED_LEVELS
+        )
 
-        self.assertEqual(len(recipes), 32)
+        self.assertEqual(len(recipes), 28)
         for recipe_path in recipes:
             with self.subTest(recipe=recipe_path):
                 goal_path = recipe_path.parent.parent / "_goal.yaml"
@@ -436,7 +428,7 @@ class ConfigValidationTests(unittest.TestCase):
                 self.assertEqual(conditions["clear_80"]["action"], "observe")
                 self.assertEqual(conditions["qualified_plateau"]["activation_threshold"], 0.8)
                 if recipe_path.name == "ppo-sil.yaml" or recipe_path.parent.parent.name in {
-                    "Level1-3", "Level2-2", "Level2-4", "Level3-3", "Level4-2", "Level4-3",
+                    "Level2-2", "Level2-4", "Level3-3", "Level4-2", "Level4-3",
                     "Level4-4", "Level6-1", "Level6-3", "Level7-2", "Level7-3", "Level7-4",
                 }:
                     self.assertEqual(train_config["timesteps"], 16_777_216)
@@ -768,7 +760,7 @@ class ConfigValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be one of failure, success"):
             compose_train_document(
                 self.MARIO_L11_GOAL,
-                self.MARIO_SINGLE_RECIPES / "ppo.yaml",
+                self.MARIO_SINGLE_RECIPES / "ppo_sil.yaml",
                 recipe_overrides=("train.early_stop.conditions.clear_100.outcome=neutral",),
             )
 
@@ -1007,7 +999,7 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(document["train"]["environment"]["task"]["id"], "mario")
 
     def test_level_1_2_pooled_default_preserves_no_progress_resets(self) -> None:
-        recipe = self.MARIO_L12_GOAL.parent / "recipes/ppo.yaml"
+        recipe = self.MARIO_L12_GOAL.parent / "recipes/ppo_sil.yaml"
         document = compose_train_document(self.MARIO_L12_GOAL, recipe)
         stalled_event = {"signal": "x", "operation": "unchanged_for", "steps": 300}
 

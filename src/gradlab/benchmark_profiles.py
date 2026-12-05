@@ -491,6 +491,25 @@ def _ppo_backend_overrides(
     )
 
 
+def prepare_ppo_backend_benchmark_recipe(document: dict[str, Any]) -> None:
+    if not document.get("recipe_overrides"):
+        return
+    backend = document["train_config"]["training_backend"]
+    config = backend["config"]
+    # Keep the paired execution settings independent of the catalog recipe.
+    config.pop("precision", None)
+    config.pop("execution_profile", None)
+    # Omit inactive GradLab-only settings so both arms use plain PPO.
+    if config.get("sil") is None:
+        config.pop("sil", None)
+    if config.get("bootstrap_truncations") is True:
+        config.pop("bootstrap_truncations")
+    if backend["id"] == "gradlab.ppo":
+        config.update(precision="fp32", execution_profile="max-throughput")
+    elif config.get("checkpoint_update_steps") == []:
+        config.pop("checkpoint_update_steps")
+
+
 def _ppo_backend_config(
     profile: Mapping[str, Any],
     case: Mapping[str, Any],
@@ -498,17 +517,6 @@ def _ppo_backend_config(
     variant: str,
     run_name: str,
 ) -> dict[str, Any]:
-    def select_execution_profile(document: dict[str, Any]) -> None:
-        config = document["train_config"]["training_backend"]["config"]
-        # Benchmark arms keep their declared execution choices even when the
-        # production recipe switches to a different PPO backend or profile.
-        config.pop("precision", None)
-        config.pop("execution_profile", None)
-        if profile[f"{variant}_backend"] == "gradlab.ppo":
-            config.update(precision="fp32", execution_profile="max-throughput")
-        elif config.get("checkpoint_update_steps") == []:
-            config.pop("checkpoint_update_steps")
-
     scoped = {
         **dict(profile),
         "goal_file": str(case["goal_file"]),
@@ -516,7 +524,7 @@ def _ppo_backend_config(
         "recipe_overrides": _ppo_backend_overrides(profile, case, variant=variant),
         "run_name": run_name,
     }
-    return _train_loop_config(scoped, prepare_materialized=select_execution_profile)
+    return _train_loop_config(scoped, prepare_materialized=prepare_ppo_backend_benchmark_recipe)
 
 
 def _assert_ppo_backend_equivalence(

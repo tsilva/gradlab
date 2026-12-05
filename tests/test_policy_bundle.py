@@ -53,9 +53,9 @@ from gradlab.state_archive import StateArchive, state_archive_artifact_summary
 
 
 GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
-RECIPE = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo.yaml")
+RECIPE = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo_sil.yaml")
 LEVEL1_3_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-3/_goal.yaml")
-LEVEL1_3_TRAIN_CLEAR_RECIPE = LEVEL1_3_GOAL.parent / "recipes/ppo.yaml"
+LEVEL1_3_TRAIN_CLEAR_RECIPE = LEVEL1_3_GOAL.parent / "recipes/ppo_sil.yaml"
 RUNTIME = "docker:ghcr.io/tsilva/gradlab/gradlab-train@sha256:" + "b" * 64
 BREAKOUT_GOAL = Path("experiments/goals/Breakout-Atari2600-v0/FirstWall/_goal.yaml")
 BREAKOUT_RECIPES = tuple(sorted((BREAKOUT_GOAL.parent / "recipes").glob("*.yaml")))
@@ -373,15 +373,13 @@ def test_level1_3_training_clear_bundle_omits_eval_and_preserves_early_stop() ->
     recipe = document["recipe"]
     assert "eval" not in recipe
     assert recipe["train_config"]["checkpoint_eval_backend"] == "none"
-    assert set(recipe["train_config"]["early_stop"]["conditions"]) == {
-        "clear_100", "clear_80", "qualified_plateau",
-    }
+    assert set(recipe["train_config"]["early_stop"]["conditions"]) == {"clear_100"}
     assert recipe["train_config"]["early_stop"]["conditions"]["clear_100"] == {
         "metric": "train/success/min",
         "trigger": "threshold",
         "outcome": "success",
         "action": "stop",
-        "start_after_steps": 0,
+        "start_after_steps": 29_360_128,
         "patience_steps": 0,
         "operator": ">=",
         "progress_baseline": 0.0,
