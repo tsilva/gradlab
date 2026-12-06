@@ -36,7 +36,6 @@ class ConfigValidationTests(unittest.TestCase):
     BREAKOUT_RECIPE = BREAKOUT_GOAL.parent / "recipes/ppo.yaml"
     MARIO_L11_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
     MARIO_L12_GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-2/_goal.yaml")
-    MARIO_POOLED_LEVELS = ("Level1-1", "Level1-2", "Level1-3", "Level1-4", "Level2-1")
     MARIO_SINGLE_RECIPES = MARIO_L11_GOAL.parent / "recipes"
     VIZDOOM_BASIC_GOAL = Path("experiments/goals/VizdoomBasic-v1/_goal.yaml")
     VIZDOOM_BASIC_RECIPE = VIZDOOM_BASIC_GOAL.parent / "recipes/ppo.yaml"
@@ -349,13 +348,13 @@ class ConfigValidationTests(unittest.TestCase):
 
     def test_mario_pooled_defaults_share_training_settings_and_select_each_stage(self) -> None:
         reference = compose_train_document(
-            self.MARIO_L12_GOAL, self.MARIO_L12_GOAL.parent / "recipes/ppo_sil.yaml",
+            self.MARIO_L11_GOAL, self.MARIO_SINGLE_RECIPES / "ppo_sil.yaml",
         )["train_config"]
-        mario_root = self.MARIO_L12_GOAL.parent.parent
-        for level in self.MARIO_POOLED_LEVELS:
+        mario_root = self.MARIO_L11_GOAL.parent.parent
+        for recipe in sorted(mario_root.glob("Level[1-8]-[1-4]/recipes/ppo_sil.yaml")):
+            level = recipe.parent.parent.name
             with self.subTest(level=level):
-                goal = mario_root / level / "_goal.yaml"
-                recipe = goal.parent / "recipes/ppo_sil.yaml"
+                goal = recipe.parent.parent / "_goal.yaml"
                 self.assertEqual(list(recipe.parent.glob("*.yaml")), [recipe])
                 document = compose_train_document(goal, recipe)
                 self.assertEqual(document["recipe_id"], "ppo_sil")
@@ -363,9 +362,12 @@ class ConfigValidationTests(unittest.TestCase):
                 config = document["train_config"]
                 self.assertEqual(config["state"], level)
                 self.assertEqual(config["checkpoint_eval_environment"]["state"], level)
-                for key in ("training_backend", "policy_model", "env_args", "task", "early_stop",
+                for key in ("training_backend", "policy_model", "early_stop",
                             "checkpoint_steps", "timesteps"):
                     self.assertEqual(config[key], reference[key], key)
+                if level != "Level8-4":
+                    self.assertEqual(config["env_args"], reference["env_args"])
+                    self.assertEqual(config["task"], reference["task"])
                 self.assertTrue(config["max_pool_frames"])
                 self.assertTrue(config["env_args"]["noop_reset_include_zero"])
                 self.assertEqual(config["env_args"]["noop_reset_max"], 30)
@@ -405,36 +407,7 @@ class ConfigValidationTests(unittest.TestCase):
                     },
                 )
 
-        self.assertEqual(actor_critic_recipes, 64)
-
-    def test_every_mario_campaign_recipe_disables_eval_and_preserves_its_clear_contract(self) -> None:
-        mario_root = Path("experiments/goals/SuperMarioBros-Nes-v0")
-        recipes = sorted(
-            path for path in mario_root.glob("Level[1-8]-[1-4]/recipes/*.yaml")
-            if path.parent.parent.name not in self.MARIO_POOLED_LEVELS
-        )
-
-        self.assertEqual(len(recipes), 28)
-        for recipe_path in recipes:
-            with self.subTest(recipe=recipe_path):
-                goal_path = recipe_path.parent.parent / "_goal.yaml"
-                document = compose_train_document(goal_path, recipe_path)
-                train_config = document["train_config"]
-                self.assertEqual(train_config["checkpoint_eval_backend"], "none")
-                self.assertNotIn("stop_on_acceptance", train_config)
-                conditions = train_config["early_stop"]["conditions"]
-                self.assertEqual(conditions["clear_100"]["action"], "stop")
-                self.assertEqual(conditions["clear_80"]["threshold"], 0.8)
-                self.assertEqual(conditions["clear_80"]["action"], "observe")
-                self.assertEqual(conditions["qualified_plateau"]["activation_threshold"], 0.8)
-                if recipe_path.name == "ppo-sil.yaml" or recipe_path.parent.parent.name in {
-                    "Level2-2", "Level2-4", "Level3-3", "Level4-2", "Level4-3",
-                    "Level4-4", "Level6-1", "Level6-3", "Level7-2", "Level7-3", "Level7-4",
-                }:
-                    self.assertEqual(train_config["timesteps"], 16_777_216)
-                    self.assertEqual(train_config["training_backend"]["id"], "gradlab.ppo")
-                    self.assertTrue(train_config["training_backend"]["config"]["sil"]["enabled"])
-                    self.assertFalse(train_config["policy_model"]["share_features_extractor"])
+        self.assertEqual(actor_critic_recipes, 63)
 
     def test_every_vizdoom_recipe_composes_shared_success_and_plateau_conditions(self) -> None:
         recipes = sorted(Path("experiments/goals").glob("Vizdoom*/recipes/*.yaml"))
@@ -530,7 +503,7 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(report.counts["json_files"], 0)
         self.assertGreaterEqual(report.counts["yaml_files"], 15)
         self.assertGreaterEqual(report.counts["goals"], 1)
-        self.assertEqual(report.counts["train_recipes"], 66)
+        self.assertEqual(report.counts["train_recipes"], 65)
         self.assertGreaterEqual(report.counts["env_configs"], 0)
         self.assertEqual(report.counts["benchmark_profiles"], 4)
         self.assertEqual(report.counts["workspace_manifests"], 1)

@@ -1,6 +1,0 @@
-defaults:
-- ../../../../recipes/_presets/mario-campaign-ppo-sil@_global_
-- _self_
-recipe_id: ppo
-seeds:
-- 2801

@@ -56,31 +56,13 @@ def test_mario_level_recipes_select_the_declared_reward_shape() -> None:
     goal_root = Path("experiments/goals/SuperMarioBros-Nes-v0")
     recipes = sorted(goal_root.glob("Level[1-8]-[1-4]/recipes/*.yaml"))
     assert recipes
-    sft_variants = {
-        "Level2-2/recipes/ppo.yaml",
-        "Level2-4/recipes/ppo.yaml",
-        "Level3-3/recipes/ppo.yaml",
-        "Level4-2/recipes/ppo.yaml",
-        "Level4-3/recipes/ppo.yaml",
-        "Level6-1/recipes/ppo.yaml",
-        "Level6-3/recipes/ppo.yaml",
-        "Level7-2/recipes/ppo.yaml",
-        "Level7-3/recipes/ppo.yaml",
-        "Level7-4/recipes/ppo.yaml",
-        "Level8-4/recipes/ppo.yaml",
-        "Level8-4/recipes/ppo-sil.yaml",
-    }
-    reward_shapes = dict.fromkeys(sft_variants, "sft-ppo-v1")
-    reward_shapes["Level4-4/recipes/ppo-train-clear-80.yaml"] = "sft-ppo-rewind-penalty-v1"
-    assert reward_shapes.keys() <= {recipe.relative_to(goal_root).as_posix() for recipe in recipes}
 
     for recipe in recipes:
         goal = recipe.parent.parent / "_goal.yaml"
         document = compose_train_document(goal, recipe)
         config = document["train_config"]
-        expected = reward_shapes.get(recipe.relative_to(goal_root).as_posix(), "speedrun-v1")
-        assert config["reward_shape"] == expected, recipe
-        assert config["reward_shape_is_default"] is (expected == "speedrun-v1"), recipe
+        assert config["reward_shape"] == "speedrun-v1", recipe
+        assert config["reward_shape_is_default"] is True, recipe
         assert config["task"]["reward"]["reward_mode"] == "additive", recipe
         assert config["task"]["reward"]["time_penalty"] == 0.001, recipe
         assert (
@@ -330,7 +312,7 @@ def test_selected_reward_definition_can_be_overridden_for_an_adhoc_run() -> None
 
 def test_signed_mario_progress_is_an_opt_in_reward_variant() -> None:
     goal = MARIO_GOAL.parent.parent / "Level4-4" / "_goal.yaml"
-    recipe = goal.parent / "recipes/ppo-train-clear-80.yaml"
+    recipe = goal.parent / "recipes/ppo_sil.yaml"
     baseline = compose_train_document(
         goal, recipe, recipe_overrides=("reward_shape=sft-ppo-v1",),
     )["train_config"]
@@ -348,7 +330,7 @@ def test_signed_mario_progress_is_an_opt_in_reward_variant() -> None:
 
 def test_mario_rewind_penalty_has_its_own_reward_identity() -> None:
     goal = MARIO_GOAL.parent.parent / "Level4-4" / "_goal.yaml"
-    recipe = goal.parent / "recipes/ppo-train-clear-80.yaml"
+    recipe = goal.parent / "recipes/ppo_sil.yaml"
     signed = compose_train_document(
         goal, recipe, recipe_overrides=("reward_shape=sft-ppo-signed-scroll-v1",),
     )["train_config"]
@@ -368,7 +350,7 @@ def test_mario_rewind_penalty_has_its_own_reward_identity() -> None:
 
 def test_mario_loop_check_reward_has_its_own_reward_identity() -> None:
     goal = MARIO_GOAL.parent.parent / "Level4-4" / "_goal.yaml"
-    recipe = goal.parent / "recipes/ppo-train-clear-80.yaml"
+    recipe = goal.parent / "recipes/ppo_sil.yaml"
     control = compose_train_document(
         goal, recipe, recipe_overrides=("reward_shape=sft-ppo-rewind-penalty-v1",),
     )["train_config"]

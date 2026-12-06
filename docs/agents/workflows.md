@@ -43,6 +43,7 @@ intent again before finishing as required by the specification policy.
 | Tune this recipe's numeric PPO/A2C hyperparameters | `gradlab_autoresearch`, fixed training-only protocol |
 | Optimize architecture, rollout size, rewards, or another backend | Explicit experiment plan covering the requested axes |
 | Distill pinned categorical teachers | Compile a `gradlab.distill` recipe and verify the input snapshot before the normal local launch path |
+| Import a completed supervised distillation | Use `gradlab import-supervised-run` with its closed evidence directory, corrected Hub bundle and expected Checkpoint SHA-256 |
 | Publish this unevaluated Checkpoint | `gradlab_upload-checkpoint`, Checkpoint Publication path |
 | Publish this accepted Policy to HF/YouTube | `gradlab_publish-policy-release`, with the accepted-release draft approval |
 | Create or refresh this game's public dashboard | `gradlab_upload-checkpoint`, [dashboard procedure](../../.codex/skills/gradlab_upload-checkpoint/references/dashboard.md) |

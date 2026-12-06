@@ -1,0 +1,4 @@
+defaults:
+- ../../../../recipes/_presets/mario-uniform-noop-ppo-sil@_global_
+- _self_
+recipe_id: ppo_sil

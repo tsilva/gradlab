@@ -23,7 +23,12 @@ authority for that decision.
   results. The Mario dashboard's Clears divides completed clears by completed
   evaluation episodes. Clear Steps uses successful episodes only. The dashboard
   shows variation across base seeds when available and omits the sample standard
-  deviation for a single base seed. This dashboard clear fraction is a display
+  deviation for a single base seed. The Mario dashboard uses a fixed 310-episode
+  panel per checkpoint and stage. Its variation is the sample standard deviation
+  of clear rates across ten action-seed batches, each covering zero through 30
+  initial raw emulator no-op frames. Clear Steps averages successful policy-step
+  counts within each contributing batch and reports the mean and sample standard
+  deviation across those batch means. This dashboard clear fraction is a display
   calculation. Registered full-evaluation success metrics retain their start-based
   reductions.
 - The game panel's Render FPS, Decode ms, and Draw ms are browser-local diagnostics,

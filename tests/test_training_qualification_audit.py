@@ -29,7 +29,7 @@ def audit_case(request):
     if level == "Level8-4":
         goal = Path("experiments/goals/SuperMarioBros-Nes-v0/Level8-4")
         resolved = compose_resolved_train_documents(
-            goal / "_goal.yaml", goal / "recipes/ppo.yaml", source_sha="a" * 40,
+            goal / "_goal.yaml", goal / "recipes/ppo_sil.yaml", source_sha="a" * 40,
         )
         bind_mario_asset(resolved)
         document = build_recipe_document(

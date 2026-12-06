@@ -25,7 +25,7 @@ A Training-Only or unevaluated Checkpoint remains eligible for Checkpoint
 Publication, but cannot enter the accepted-release path. Report a missing
 prerequisite or unsupported input rather than bypassing admission or inventing
 evidence. Local files must first enter a supported public Run workflow or pass
-the interrupted checkpoint import below. The player publisher admits verified
+one of the checkpoint imports below. The player publisher admits verified
 catalog Checkpoints.
 
 ## Import a checkpoint from an interrupted local Run
@@ -50,6 +50,24 @@ Verify the replay against the selected checkpoint before import. Publish only
 the verified `export/` directory through an approved exact-bundle transport.
 Retain `import.json` and the original evidence privately. Import leaves the
 source Run's state intact and creates no public Run or Acceptance receipt.
+
+## Import a supervised distillation Checkpoint
+
+Use `gradlab import-supervised-run <evidence-directory> --playback-export
+<verified-hub-bundle> --destination <private-import-directory>
+--checkpoint-sha256 <expected-digest>` for one successfully exited supervised
+distillation with one unevaluated final Checkpoint. The evidence directory
+contains the captured start, exit, selection, training configuration and recipe
+JSON files and `runs/<run-id>/` with the learner result, final bundle and closed
+SQLite journal. The import retains those bytes verbatim. It validates the
+separate max-pooling playback correction and records its recipe digest and the
+publishable bundle's file hashes in `import.json`.
+
+Publish only the verified `export/` directory, through a reviewed exact-bundle
+Hub transport. Retain the import and original evidence privately. A supervised
+checkpoint import does not enroll the source Run in the public Run catalog or
+assert tracker delivery. Verify the replay and its checkpoint binding before
+publication.
 
 ## Publish a model on Hugging Face
 

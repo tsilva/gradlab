@@ -12,6 +12,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "monitor": ("calibrate checkpoint monitoring from measured evidence", "gradlab.monitor_calibration"),
     "sync": ("project a finished local Run to its frozen metrics service", "gradlab.local_metrics"),
     "sync-run": ("project a queued complete_local Run to its frozen metrics service", "gradlab.queued_tracking_sync"),
+    "import-supervised-run": ("verify supervised learner evidence and its checkpoint export", "gradlab.supervised_import"),
     "import-interrupted-checkpoint": ("verify a stopped local Run's checkpoint export", "gradlab.interrupted_import"),
     "publish-local": ("upload a complete local-only Run's checkpoints and journal", "gradlab.local_publication"),
     "evaluate-local": ("queue Acceptance for a completed source-overlay Run on this host", "gradlab.local_acceptance"),

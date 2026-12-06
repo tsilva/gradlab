@@ -7,7 +7,7 @@ the declared bounds. These observations do not establish frozen-checkpoint
 performance, across-seed reliability, Acceptance or Promotion.
 
 The audit sections describe the recipe defaults at the time of the campaign.
-Levels 1-1, 1-2, 1-3, 1-4, and 2-1 now use the
+All 32 stage goals now use the
 [shared pooled PPO+SIL preset](../recipes/_presets/mario-uniform-noop-ppo-sil.yaml).
 
 ## Qualified recipes
@@ -19,31 +19,31 @@ Levels 1-1, 1-2, 1-3, 1-4, and 2-1 now use the
 | Level1-3 | [Historical PPO + SIL](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-3/recipes/ppo-sil-train-clear-80.yaml) | 95/100 | 4,210,688 / 4,210,688 | 1801 |
 | Level1-4 | [Historical PPO](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level1-4/recipes/ppo-train-clear-80.yaml) | 80/100 | 2,121,728 / 2,121,728 | 12 |
 | Level2-1 | [Historical PPO](https://github.com/tsilva/gradlab/blob/7e643f4f820ecc0a82b6c7f90a787810c64c5ee8/experiments/goals/SuperMarioBros-Nes-v0/Level2-1/recipes/ppo-train-clear-80.yaml) | 90/100 | 7,012,352 / 7,012,352 | 12 |
-| Level2-2 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level2-2/recipes/ppo.yaml) | 84/100 | 7,155,712 / 7,155,712 | 1801 |
-| Level2-3 | [PPO](../goals/SuperMarioBros-Nes-v0/Level2-3/recipes/ppo.yaml) | 90/100 | 3,424,256 / 3,424,256 | 12 |
-| Level2-4 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level2-4/recipes/ppo.yaml) | 95/100 | 15,142,912 / 15,142,912 | 2801 |
-| Level3-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level3-1/recipes/ppo.yaml) | 96/100 | 5,505,024 / 5,505,024 | 12 |
-| Level3-2 | [PPO](../goals/SuperMarioBros-Nes-v0/Level3-2/recipes/ppo.yaml) | 96/100 | 2,007,040 / 2,007,040 | 12 |
-| Level3-3 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level3-3/recipes/ppo.yaml) | 95/100 | 2,617,344 / 2,617,344 | 1801 |
-| Level3-4 | [PPO](../goals/SuperMarioBros-Nes-v0/Level3-4/recipes/ppo.yaml) | 95/100 | 2,580,480 / 2,580,480 | 12 |
-| Level4-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level4-1/recipes/ppo.yaml) | 98/100 | 5,496,832 / 5,496,832 | 12 |
-| Level4-2 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level4-2/recipes/ppo.yaml) | 98/100 | 9,310,208 / 9,310,208 | 1801 |
-| Level4-3 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level4-3/recipes/ppo.yaml) | 95/100 | 4,026,368 / 4,026,368 | 1801 |
-| Level5-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level5-1/recipes/ppo.yaml) | 80/100 | 6,758,400 / 6,758,400 | 12 |
-| Level5-2 | [PPO](../goals/SuperMarioBros-Nes-v0/Level5-2/recipes/ppo.yaml) | 95/100 | 5,005,312 / 5,005,312 | 12 |
-| Level5-3 | [PPO](../goals/SuperMarioBros-Nes-v0/Level5-3/recipes/ppo.yaml) | 95/100 | 28,688,384 / 28,688,384 | 12 |
-| Level5-4 | [PPO](../goals/SuperMarioBros-Nes-v0/Level5-4/recipes/ppo.yaml) | 95/100 | 4,120,576 / 4,120,576 | 12 |
-| Level6-1 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level6-1/recipes/ppo.yaml) | 90/100 | 9,465,856 / 9,465,856 | 1801 |
-| Level6-2 | [PPO](../goals/SuperMarioBros-Nes-v0/Level6-2/recipes/ppo.yaml) | 80/100 | 7,430,144 / 7,430,144 | 12 |
-| Level6-3 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level6-3/recipes/ppo.yaml) | 80/100 | 7,139,328 / 7,139,328 | 1801 |
-| Level6-4 | [PPO](../goals/SuperMarioBros-Nes-v0/Level6-4/recipes/ppo.yaml) | 100/100 | 4,562,944 / 4,562,944 | 12 |
-| Level7-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level7-1/recipes/ppo.yaml) | 80/100 | 3,252,224 / 3,252,224 | 12 |
-| Level7-2 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level7-2/recipes/ppo.yaml) | 95/100 | 7,434,240 / 7,434,240 | 1801 |
-| Level7-3 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level7-3/recipes/ppo.yaml) | 97/100 | 7,507,968 / 7,507,968 | 1801 |
-| Level7-4 | [PPO + SIL](../goals/SuperMarioBros-Nes-v0/Level7-4/recipes/ppo.yaml) | 95/100 | 12,615,680 / 12,615,680 | 1801 |
-| Level8-1 | [PPO](../goals/SuperMarioBros-Nes-v0/Level8-1/recipes/ppo.yaml) | 81/100 | 42,254,336 / 42,254,336 | 12 |
-| Level8-2 | [PPO](../goals/SuperMarioBros-Nes-v0/Level8-2/recipes/ppo.yaml) | 83/100 | 10,780,672 / 10,780,672 | 12 |
-| Level8-3 | [PPO](../goals/SuperMarioBros-Nes-v0/Level8-3/recipes/ppo.yaml) | 81/100 | 4,612,096 / 4,612,096 | 12 |
+| Level2-2 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level2-2/recipes/ppo.yaml) | 84/100 | 7,155,712 / 7,155,712 | 1801 |
+| Level2-3 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level2-3/recipes/ppo.yaml) | 90/100 | 3,424,256 / 3,424,256 | 12 |
+| Level2-4 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level2-4/recipes/ppo.yaml) | 95/100 | 15,142,912 / 15,142,912 | 2801 |
+| Level3-1 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level3-1/recipes/ppo.yaml) | 96/100 | 5,505,024 / 5,505,024 | 12 |
+| Level3-2 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level3-2/recipes/ppo.yaml) | 96/100 | 2,007,040 / 2,007,040 | 12 |
+| Level3-3 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level3-3/recipes/ppo.yaml) | 95/100 | 2,617,344 / 2,617,344 | 1801 |
+| Level3-4 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level3-4/recipes/ppo.yaml) | 95/100 | 2,580,480 / 2,580,480 | 12 |
+| Level4-1 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level4-1/recipes/ppo.yaml) | 98/100 | 5,496,832 / 5,496,832 | 12 |
+| Level4-2 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level4-2/recipes/ppo.yaml) | 98/100 | 9,310,208 / 9,310,208 | 1801 |
+| Level4-3 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level4-3/recipes/ppo.yaml) | 95/100 | 4,026,368 / 4,026,368 | 1801 |
+| Level5-1 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level5-1/recipes/ppo.yaml) | 80/100 | 6,758,400 / 6,758,400 | 12 |
+| Level5-2 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level5-2/recipes/ppo.yaml) | 95/100 | 5,005,312 / 5,005,312 | 12 |
+| Level5-3 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level5-3/recipes/ppo.yaml) | 95/100 | 28,688,384 / 28,688,384 | 12 |
+| Level5-4 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level5-4/recipes/ppo.yaml) | 95/100 | 4,120,576 / 4,120,576 | 12 |
+| Level6-1 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level6-1/recipes/ppo.yaml) | 90/100 | 9,465,856 / 9,465,856 | 1801 |
+| Level6-2 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level6-2/recipes/ppo.yaml) | 80/100 | 7,430,144 / 7,430,144 | 12 |
+| Level6-3 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level6-3/recipes/ppo.yaml) | 80/100 | 7,139,328 / 7,139,328 | 1801 |
+| Level6-4 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level6-4/recipes/ppo.yaml) | 100/100 | 4,562,944 / 4,562,944 | 12 |
+| Level7-1 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level7-1/recipes/ppo.yaml) | 80/100 | 3,252,224 / 3,252,224 | 12 |
+| Level7-2 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level7-2/recipes/ppo.yaml) | 95/100 | 7,434,240 / 7,434,240 | 1801 |
+| Level7-3 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level7-3/recipes/ppo.yaml) | 97/100 | 7,507,968 / 7,507,968 | 1801 |
+| Level7-4 | [PPO + SIL](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level7-4/recipes/ppo.yaml) | 95/100 | 12,615,680 / 12,615,680 | 1801 |
+| Level8-1 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level8-1/recipes/ppo.yaml) | 81/100 | 42,254,336 / 42,254,336 | 12 |
+| Level8-2 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level8-2/recipes/ppo.yaml) | 83/100 | 10,780,672 / 10,780,672 | 12 |
+| Level8-3 | [PPO](https://github.com/tsilva/gradlab/blob/d45e793c353c14588854711a76b98c8a0d5ef2de/experiments/goals/SuperMarioBros-Nes-v0/Level8-3/recipes/ppo.yaml) | 81/100 | 4,612,096 / 4,612,096 | 12 |
 
 The other 1 included levels remain unqualified by this campaign.
 

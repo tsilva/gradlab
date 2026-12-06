@@ -91,11 +91,12 @@ checkpoint and occupancy settings. Mario mixed-state PPO inherits the common
 Mario optimizer and checkpoint schedule, overriding its policy fusion and
 advantage grouping. The Mario family owns its shared reward catalog.
 
-The per-level Mario campaign recipes inherit either
-[`mario-campaign-ppo`](recipes/_presets/mario-campaign-ppo.yaml) or
-[`mario-campaign-ppo-sil`](recipes/_presets/mario-campaign-ppo-sil.yaml).
-Each level declares its recipe ID and overrides only the fields it needs.
-Presets can supply the description, reward shape, and seeds.
+All 32 Mario stage goals use a `ppo_sil.yaml` that inherits the same
+[shared PPO+SIL preset](recipes/_presets/mario-uniform-noop-ppo-sil.yaml).
+Each goal supplies its canonical stage start. World 8-4 also supplies the pipe
+controls and game-completion condition required by the final castle.
+The preset trains from uniformly sampled 0–30 raw no-op starts with frame
+max-pooling. Published checkpoints keep the resolved recipes from their runs.
 
 Mario reward shapes can opt in to `progress_x_signed_16bit: true` when the
 provider's position wraps at the 16-bit boundary. The task decodes the position
@@ -157,7 +158,7 @@ defined Go-Explore route search bounded to one million environment transitions,
 with automatic Acceptance evaluation disabled. It remains available at that
 source revision. Level1-3 uses the
 [shared pooled PPO+SIL default](recipes/_presets/mario-uniform-noop-ppo-sil.yaml)
-with levels 1-1, 1-2, 1-4, and 2-1.
+with the other Mario stages.
 
 Go-Explore checkpoint exports support portable route graphs and emulator snapshots
 for replay and PPO diagnostics. Verify a candidate route from the original level
