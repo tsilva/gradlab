@@ -24,8 +24,32 @@ every publication or dashboard refresh.
 A Training-Only or unevaluated Checkpoint remains eligible for Checkpoint
 Publication, but cannot enter the accepted-release path. Report a missing
 prerequisite or unsupported input rather than bypassing admission or inventing
-evidence. Local files must first enter a supported public Run workflow; the
-current player publisher admits verified catalog Checkpoints.
+evidence. Local files must first enter a supported public Run workflow or pass
+the interrupted checkpoint import below. The player publisher admits verified
+catalog Checkpoints.
+
+## Import a checkpoint from an interrupted local Run
+
+Use the checkpoint ZIP's original relative path in a closed snapshot containing
+`local-run.json`, the checkpoint and its sidecars, and `gradlab.sqlite`. Take
+the SQLite snapshot with the backup API after verifying compute has stopped.
+Keep the original `training-result.json` if present. If the launcher stopped
+before the learner recorded its result, supply `--stop-evidence <file>` for a
+periodic checkpoint. The operator's JSON records `document_type:
+gradlab.operator-stop`, `format_version: 1`, `status: stopped`,
+`compute_exited: true`, `observed_at`, `run_id`, `attempt_id`, and
+`checkpoint_sha256`. Derive it from observed backend exit evidence.
+
+```sh
+gradlab import-interrupted-checkpoint <run-snapshot> --checkpoint <relative.zip> \
+  --checkpoint-sha256 <expected-digest> --hub-export <verified-hub-bundle> \
+  --destination <private-import-directory>
+```
+
+Verify the replay against the selected checkpoint before import. Publish only
+the verified `export/` directory through an approved exact-bundle transport.
+Retain `import.json` and the original evidence privately. Import leaves the
+source Run's state intact and creates no public Run or Acceptance receipt.
 
 ## Publish a model on Hugging Face
 
