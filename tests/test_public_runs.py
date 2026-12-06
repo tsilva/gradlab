@@ -26,7 +26,7 @@ from gradlab.training_backend import (
 
 
 GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1/_goal.yaml")
-RECIPE = GOAL.parent / "recipes" / "ppo.yaml"
+RECIPE = GOAL.parent / "recipes" / "ppo_sil.yaml"
 RUNTIME = "docker:ghcr.io/tsilva/gradlab/gradlab-train@sha256:" + "b" * 64
 MARIO_ASSET = {
     "schema_version": 2,
