@@ -310,7 +310,7 @@ def test_native_mario_level_and_position_tracking_is_passive():
     from gradlab.env_config import env_config_from_mapping
 
     root = Path("experiments/goals/SuperMarioBros-Nes-v0/Level1-1")
-    train = compose_train_document(root / "_goal.yaml", root / "recipes/ppo.yaml")["train_config"]
+    train = compose_train_document(root / "_goal.yaml", root / "recipes/ppo_sil.yaml")["train_config"]
     config = env_config_from_mapping(train)
     tracking = {
         "cell": {

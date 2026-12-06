@@ -31,7 +31,7 @@ def test_enabled_restoration_has_explicit_variant_while_capture_only_does_not():
     def resolve():
         return compose_resolved_train_documents(
             root / "_goal.yaml",
-            root / "recipes/ppo.yaml",
+            root / "recipes/ppo_sil.yaml",
             recipe_overrides=[
                 "train.state_archive=" + json.dumps(archive),
                 "train.occupancy=" + json.dumps(occupancy),
