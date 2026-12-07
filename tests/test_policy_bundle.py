@@ -379,7 +379,7 @@ def test_level1_3_training_clear_bundle_omits_eval_and_preserves_early_stop() ->
         "trigger": "threshold",
         "outcome": "success",
         "action": "stop",
-        "start_after_steps": 29_360_128,
+        "start_after_steps": 0,
         "patience_steps": 0,
         "operator": ">=",
         "progress_baseline": 0.0,

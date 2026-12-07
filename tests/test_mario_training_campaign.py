@@ -65,7 +65,7 @@ def test_pooled_defaults_keep_uniform_noops_and_separate_evaluation(level):
     assert config["checkpoint_steps"] == [8_388_608, 16_777_216, 20_971_520, 25_165_824, 29_360_128]
     assert set(config["early_stop"]["conditions"]) == {"clear_100"}
     clear_100 = config["early_stop"]["conditions"]["clear_100"]
-    assert clear_100["start_after_steps"] == 29_360_128
+    assert "start_after_steps" not in clear_100
     assert clear_100["threshold"] == 1.0
     assert clear_100["action"] == "stop"
     assert config["checkpoint_eval_backend"] == "none"
@@ -149,7 +149,7 @@ def episode(success, *, origin="target"):
     )
 
 
-def test_full_genuine_window_counts_only_target_episodes_and_respects_stop_gate():
+def test_stops_on_first_perfect_window_of_target_origin_episodes():
     config = compose_resolved_train_documents(
         GOALS / "Level2-3/_goal.yaml",
         campaign_recipe("Level2-3"),
@@ -157,6 +157,7 @@ def test_full_genuine_window_counts_only_target_episodes_and_respects_stop_gate(
     reducer = EpisodeMetricsReducer(configured_starts=("Level2-3",))
     assert reducer.window_size == 100
     machine = MetricEarlyStopStateMachine(config["early_stop"])
+    assert machine.conditions["clear_100"]["start_after_steps"] == 0
 
     def observe(records, step):
         values = reducer.consume(records)
@@ -185,9 +186,9 @@ def test_full_genuine_window_counts_only_target_episodes_and_respects_stop_gate(
     assert len(reducer.success_windows["Level2-3"]) == 100
     assert sum(reducer.success_windows["Level2-3"]) == 80
     assert decision is None
-    values, decision = observe([episode(True) for _ in range(20)], 29_360_127)
-    assert values["train/success/min"] == 1.0 and decision is None
-    _, decision = observe([episode(True)], 29_360_128)
+    values, decision = observe([episode(True) for _ in range(19)], 6)
+    assert values["train/success/min"] == 0.99 and decision is None
+    _, decision = observe([episode(True)], 7)
     assert decision["condition_id"] == "clear_100"
-    assert decision["metric_step"] == 29_360_128
+    assert decision["metric_step"] == 7
     assert decision["value"] == 1.0

@@ -380,7 +380,7 @@ class ConfigValidationTests(unittest.TestCase):
         conditions = reference["early_stop"]["conditions"]
         self.assertEqual(set(conditions), {"clear_100"})
         self.assertEqual(conditions["clear_100"]["threshold"], 1.0)
-        self.assertEqual(conditions["clear_100"]["start_after_steps"], 29_360_128)
+        self.assertNotIn("start_after_steps", conditions["clear_100"])
 
     def test_every_actor_critic_recipe_declares_explicit_policy_model(self) -> None:
         recipes = sorted(Path("experiments/goals").glob("**/recipes/*.yaml"))

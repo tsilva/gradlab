@@ -7,10 +7,12 @@ seeds: [13]
 train:
   timesteps: 33554432
   checkpoint_steps: [8388608, 16777216, 20971520, 25165824, 29360128]
-  early_stop:
-    conditions:
-      clear_100:
-        start_after_steps: 29360128
+  # The inherited clear_100 rule stops at the first reported 100/100 window.
+  # Uncomment this override to restore the previous minimum training steps.
+  # early_stop:
+  #   conditions:
+  #     clear_100:
+  #       start_after_steps: 29360128
   environment:
     env_config:
       env_args:

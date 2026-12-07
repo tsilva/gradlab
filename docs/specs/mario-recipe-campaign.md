@@ -10,8 +10,10 @@ Historical campaign recipes remain available in Git history.
 - Every stage recipe inherits the Level1-1 pooled PPO+SIL preset. The goal
   supplies the stage start. Training samples uniformly over zero through 30 raw
   no-op frames and saves periodic checkpoints within a 33,554,432-transition
-  budget. The 100/100 early-stop rule opens at 29,360,128 transitions. Historical
-  checkpoints retain their original recipes and evidence.
+  budget. Training stops at the first rollout report where all 100 episodes in
+  the target-origin window are clears. The preset preserves the former
+  29,360,128-transition gate as a comment. Historical checkpoints retain their
+  original recipes and evidence.
 - A recipe qualifies only after fresh training reaches at least 80 genuine
   level clears in a full latest rolling window of 100 completed target-origin
   episodes from that level's canonical start. Historical checkpoints and results
