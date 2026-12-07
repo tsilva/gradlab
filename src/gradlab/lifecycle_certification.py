@@ -90,7 +90,6 @@ SOURCE_SHA = "a" * 40
 BUILD_SOURCE_SHA = "f" * 40
 RUNTIME_INPUT_SHA256 = "e" * 64
 IMAGE_REF = "docker:registry.example/gradlab-certification@sha256:" + "b" * 64
-# Certification exercises a PPO recipe with matching train and evaluation reset semantics.
 GOAL_PATH = Path("experiments/goals/SuperMarioBros-Nes-v0/Level2-3/_goal.yaml")
 RECIPE_PATH = GOAL_PATH.parent / "recipes" / "ppo.yaml"
 DEFAULT_SCENARIOS = (
@@ -489,11 +488,42 @@ class PreparedSupervisor:
     observer: RecordingObserver
 
 
+def stage_certification_source(destination: Path) -> None:
+    """Stage a PPO fixture with identical training and evaluation resets."""
+    family = GOAL_PATH.parent.parent
+    inputs = (
+        Path("experiments/modal_eval.yaml"),
+        GOAL_PATH,
+        family / "_goal-common.yaml",
+        family / "_goal-family-common.yaml",
+        family / "_reward-shapes-common.yaml",
+    )
+    for path in inputs:
+        target = destination / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    presets = Path("experiments/recipes/_presets")
+    (destination / presets).mkdir(parents=True, exist_ok=True)
+    for name in ("mario-campaign-ppo", "mario-single-ppo", "mario-single-on-policy",
+                 "mario-training-clear-80"):
+        path = presets / f"{name}.yaml"
+        shutil.copyfile(path, destination / path)
+    recipe = destination / RECIPE_PATH
+    recipe.parent.mkdir(parents=True, exist_ok=True)
+    recipe.write_text(
+        "defaults:\n- ../../../../recipes/_presets/mario-campaign-ppo@_global_\n"
+        "- _self_\nrecipe_id: ppo\n",
+        encoding="utf-8",
+    )
+
+
 class CertificationFixture:
     def __init__(self, root: Path, *, clock: DeterministicClock | None = None,
                  tracking_backend: str = "wandb",
                  tracking_delivery: str = "online") -> None:
         self.root = root
+        self.repo_root = root / "source"
+        stage_certification_source(self.repo_root)
         self.tracking_backend = tracking_backend
         self.tracking_delivery = tracking_delivery
         self.clock = clock or DeterministicClock()
@@ -517,8 +547,8 @@ class CertificationFixture:
             "provider_rom_identity_algorithm": "sha1-provider-body-v1",
         }
         resolved_documents = compose_resolved_train_documents(
-            GOAL_PATH,
-            RECIPE_PATH,
+            self.repo_root / GOAL_PATH,
+            self.repo_root / RECIPE_PATH,
             source_sha=SOURCE_SHA,
         )
         document = resolved_documents.effective
@@ -535,7 +565,7 @@ class CertificationFixture:
         self.composed = contract_document
         self.recipe_document = build_recipe_document(
             contract_document,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             source_commit=SOURCE_SHA,
             run_description="deterministic Tier 1 lifecycle certification",
             seed=123,
@@ -598,7 +628,7 @@ class CertificationFixture:
             image_digest=IMAGE_REF,
             goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             goal_sha256=str(self.composed["train_config"]["effective_goal_contract_sha256"]),
-            recipe_slug="ppo",
+            recipe_slug=RECIPE_PATH.stem,
             recipe_sha256=canonical_json_sha256(self.recipe_document),
             recipe_overrides=(),
             environment_sha256=str(self.composed["environment_hash"]).removeprefix("sha256:"),
@@ -662,7 +692,7 @@ class CertificationFixture:
             ),
             storage=self.storage,
             eval_backend=selected_backend,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             work_root=self.root / f"work-{run_number}-{attempt_number}",
             runtime=runtime,
             authority=self.authority,

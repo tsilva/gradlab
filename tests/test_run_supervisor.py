@@ -13,6 +13,7 @@ from gradlab.early_stop import MetricEarlyStopStateMachine, MetricSample
 from gradlab.eval_backend import EvalHandle, EvalPoll
 from gradlab.file_utils import atomic_write_json
 from gradlab.goal_variants import build_goal_variant_descriptor
+from gradlab.lifecycle_certification import GOAL_PATH, RECIPE_PATH, stage_certification_source
 from gradlab.metric_names import (
     ORCHESTRATION_EVENT_SEQUENCE,
     TRAIN_EPISODE_RETURN_SHAPED_ORIGIN_TARGET_ROLLING_MEAN,
@@ -78,8 +79,6 @@ SOURCE_SHA = "a" * 40
 BUILD_SOURCE_SHA = "f" * 40
 RUNTIME_INPUT_SHA256 = "e" * 64
 IMAGE = "docker:registry.example/gradlab@sha256:" + "b" * 64
-GOAL = Path("experiments/goals/SuperMarioBros-Nes-v0/Level2-3/_goal.yaml")
-RECIPE = GOAL.parent / "recipes" / "ppo.yaml"
 
 
 class FailingSpawnBackend:
@@ -112,6 +111,8 @@ class RunSupervisorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         root = Path(self.temporary.name)
+        self.repo_root = root / "source"
+        stage_certification_source(self.repo_root)
         self.storage = RunStorageConfig(
             control=BucketConfig(uri=f"file://{root}/control"),
             evaluation=BucketConfig(uri=f"file://{root}/eval"),
@@ -122,8 +123,8 @@ class RunSupervisorTests(unittest.TestCase):
         )
         self.authority = RunAuthority(self.storage)
         resolved_documents = compose_resolved_train_documents(
-            GOAL,
-            RECIPE,
+            self.repo_root / GOAL_PATH,
+            self.repo_root / RECIPE_PATH,
             source_sha=SOURCE_SHA,
         )
         document = resolved_documents.effective
@@ -146,12 +147,12 @@ class RunSupervisorTests(unittest.TestCase):
         contract_document["goal_variant"] = build_goal_variant_descriptor(
             goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             source_sha=SOURCE_SHA,
-            authored_goal=load_goal_contract(GOAL, Path.cwd()),
+            authored_goal=load_goal_contract(self.repo_root / GOAL_PATH, self.repo_root),
             effective_goal=dict(document["goal"]),
         )
         portable_recipe = build_recipe_document(
             contract_document,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             source_commit=SOURCE_SHA,
             run_description="supervisor unit test",
             seed=123,
@@ -175,7 +176,7 @@ class RunSupervisorTests(unittest.TestCase):
             image_digest=IMAGE,
             goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             goal_sha256=str(document["train_config"]["effective_goal_contract_sha256"]),
-            recipe_slug="ppo",
+            recipe_slug=RECIPE_PATH.stem,
             recipe_sha256=canonical_json_sha256(portable_recipe),
             recipe_overrides=(),
             environment_sha256=str(document["environment_hash"]).removeprefix("sha256:"),
@@ -210,8 +211,8 @@ class RunSupervisorTests(unittest.TestCase):
                 "run_id": self.run_id,
                 "entity": "entity",
                 "project": "project",
-                "display_name": f"Level2-3__ppo__s123__{self.run_id[5:13]}",
-                "group": "cohort::SuperMarioBros-Nes-v0/Level2-3::ppo::base",
+                "display_name": f"Level2-3__{RECIPE_PATH.stem}__s123__{self.run_id[5:13]}",
+                "group": f"cohort::SuperMarioBros-Nes-v0/Level2-3::{RECIPE_PATH.stem}::base",
                 "url": f"https://wandb.ai/entity/project/runs/{self.run_id}",
             },
             modal={
@@ -237,7 +238,7 @@ class RunSupervisorTests(unittest.TestCase):
             manifest_uri=self.authority.control.uri(f"runs/{self.run_id}/manifest.json"),
             storage=self.storage,
             eval_backend=FailingSpawnBackend(),
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             work_root=root / "work",
         )
 
@@ -553,7 +554,7 @@ class RunSupervisorTests(unittest.TestCase):
         backend = CapturingEvalBackend()
         queue = ManualEvaluationSupervisor(
             authority=self.authority,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             backend_factory=lambda _manifest: backend,
             project_results=False,
             holder_id="manual-eval-test",
@@ -602,8 +603,8 @@ class RunSupervisorTests(unittest.TestCase):
 
     def test_manual_evaluation_accepts_checkpoint_with_playback_contract_binding(self) -> None:
         resolved_documents = compose_resolved_train_documents(
-            GOAL,
-            RECIPE,
+            self.repo_root / GOAL_PATH,
+            self.repo_root / RECIPE_PATH,
             source_sha=SOURCE_SHA,
         )
         document = resolved_documents.effective
@@ -615,12 +616,12 @@ class RunSupervisorTests(unittest.TestCase):
         contract_document["goal_variant"] = build_goal_variant_descriptor(
             goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             source_sha=SOURCE_SHA,
-            authored_goal=load_goal_contract(GOAL, Path.cwd()),
+            authored_goal=load_goal_contract(self.repo_root / GOAL_PATH, self.repo_root),
             effective_goal=dict(document["goal"]),
         )
         recipe_document = build_recipe_document(
             contract_document,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             source_commit=SOURCE_SHA,
             run_description="manual evaluation after training-only execution",
             seed=123,
@@ -666,7 +667,7 @@ class RunSupervisorTests(unittest.TestCase):
         )
         queue = ManualEvaluationSupervisor(
             authority=self.authority,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             project_results=False,
             holder_id="manual-eval-playback-contract-test",
             work_root=Path(self.temporary.name) / "manual-eval-playback-contract",
@@ -791,7 +792,7 @@ class RunSupervisorTests(unittest.TestCase):
         self.authority.create_attempt_manifest(latest)
         queue = ManualEvaluationSupervisor(
             authority=self.authority,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             project_results=False,
             work_root=Path(self.temporary.name) / "manual-eval-latest",
         )
@@ -804,7 +805,7 @@ class RunSupervisorTests(unittest.TestCase):
     def test_manual_evaluation_sequences_after_prior_manual_jobs(self) -> None:
         queue = ManualEvaluationSupervisor(
             authority=self.authority,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             project_results=False,
             work_root=Path(self.temporary.name) / "manual-eval-offset",
         )
@@ -1608,7 +1609,7 @@ class RunSupervisorTests(unittest.TestCase):
             ),
             storage=self.storage,
             eval_backend=FailingSpawnBackend(),
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             work_root=Path(self.temporary.name) / "retry-work",
         )
         retry.train_config = {"early_stop": machine.config}
@@ -1713,11 +1714,11 @@ class RunSupervisorTests(unittest.TestCase):
         self.assertEqual(supervisor.train_config["run_name"], self.run_id)
         self.assertEqual(
             supervisor.train_config["wandb_display_name"],
-            f"Level2-3__ppo__s123__{self.run_id[5:13]}",
+            f"Level2-3__{RECIPE_PATH.stem}__s123__{self.run_id[5:13]}",
         )
         self.assertEqual(
             supervisor.train_config["wandb_group"],
-            "cohort::SuperMarioBros-Nes-v0/Level2-3::ppo::base",
+            f"cohort::SuperMarioBros-Nes-v0/Level2-3::{RECIPE_PATH.stem}::base",
         )
         self.assertEqual(supervisor.train_config["recipe_overrides"], [])
         self.assertEqual(supervisor.train_config["recipe_variant_id"], "base")
@@ -1738,8 +1739,8 @@ class RunSupervisorTests(unittest.TestCase):
         supervisor = self.supervisor()
         overrides = ("train.timesteps=60000000",)
         resolved_documents = compose_resolved_train_documents(
-            GOAL,
-            RECIPE,
+            self.repo_root / GOAL_PATH,
+            self.repo_root / RECIPE_PATH,
             recipe_overrides=overrides,
             source_sha=SOURCE_SHA,
         )
@@ -1752,12 +1753,12 @@ class RunSupervisorTests(unittest.TestCase):
         contract_document["goal_variant"] = build_goal_variant_descriptor(
             goal_slug="SuperMarioBros-Nes-v0/Level2-3",
             source_sha=SOURCE_SHA,
-            authored_goal=load_goal_contract(GOAL, Path.cwd()),
+            authored_goal=load_goal_contract(self.repo_root / GOAL_PATH, self.repo_root),
             effective_goal=dict(document["goal"]),
         )
         portable_recipe = build_recipe_document(
             contract_document,
-            repo_root=Path.cwd(),
+            repo_root=self.repo_root,
             source_commit=SOURCE_SHA,
             run_description=self.manifest.run_description,
             seed=self.manifest.seed,
