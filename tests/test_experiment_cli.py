@@ -311,6 +311,12 @@ def test_launch_parser_exposes_bounded_compute_and_hash_bound_overrides() -> Non
     assert compute.bounded_duration_seconds == 4 * 60 * 60
 
 
+def test_local_launch_defaults_to_no_wall_clock_limit() -> None:
+    args = build_parser().parse_args(["launch", "--recipe-file", "recipe.yaml", "--compute", "local"])
+    compute = _compute(args, default_local_fleet="local-gpu")
+    assert compute.bounded_duration_seconds is None
+
+
 def test_fault_test_is_bounded_and_not_exposed_as_a_launch_override() -> None:
     parser = build_parser()
     args = parser.parse_args(["fault-test", "--json"])

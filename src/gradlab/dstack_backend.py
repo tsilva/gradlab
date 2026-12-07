@@ -19,6 +19,7 @@ from gradlab.run_contracts import RUN_ID_PATTERN
 
 
 DSTACK_VERSION = "0.20.28"
+DEFAULT_PAID_MAX_DURATION_SECONDS = 48 * 3600
 TERMINAL_DSTACK_STATUSES = {
     "done",
     "failed",
@@ -103,15 +104,17 @@ class ComputeRequest:
     max_price: float | None
     max_cost_usd: float | None
     allow_on_demand: bool
-    max_duration_seconds: int
+    max_duration_seconds: int | None
 
     def validate(self) -> None:
         if self.kind not in {"auto", "local", "spot", "on-demand"}:
             raise ValueError(f"unsupported compute policy: {self.kind}")
         if self.kind in {"auto", "local"} and not str(self.target or "").strip():
             raise ValueError("local compute requires a configured dstack fleet target")
-        if int(self.max_duration_seconds) <= 0:
-            raise ValueError("max_duration_seconds must be finite and positive")
+        if self.max_duration_seconds is not None and (
+            type(self.max_duration_seconds) is not int or self.max_duration_seconds <= 0
+        ):
+            raise ValueError("max_duration_seconds must be a positive integer when supplied")
         for label, value in (
             ("max_price", self.max_price),
             ("max_cost_usd", self.max_cost_usd),
@@ -131,12 +134,13 @@ class ComputeRequest:
             raise ValueError("--allow-on-demand is valid only with --compute on-demand")
 
     @property
-    def bounded_duration_seconds(self) -> int:
+    def bounded_duration_seconds(self) -> int | None:
         self.validate()
         if self.max_price is None or self.max_cost_usd is None:
-            return int(self.max_duration_seconds)
+            return self.max_duration_seconds
         cost_seconds = math.floor(self.max_cost_usd / self.max_price * 3600)
-        bounded = min(int(self.max_duration_seconds), cost_seconds)
+        duration = self.max_duration_seconds or DEFAULT_PAID_MAX_DURATION_SECONDS
+        bounded = min(duration, cost_seconds)
         if bounded < 60:
             raise ValueError("cloud budget allows less than 60 seconds of runtime")
         return bounded
@@ -294,7 +298,9 @@ class DstackTask:
         return self.status.lower().replace("_", "-") in TERMINAL_DSTACK_STATUSES
 
 
-def _duration_text(seconds: int) -> str:
+def _duration_text(seconds: int | None) -> str:
+    if seconds is None:
+        return "off"
     if seconds % 86400 == 0:
         return f"{seconds // 86400}d"
     if seconds % 3600 == 0:
@@ -443,9 +449,13 @@ def render_shared_task_config(
     if first.rom_mount:
         config["env"].append("GRADLAB_ROM_CACHE_READ_ONLY=1")
     config["commands"] = ["python -m gradlab.shared_training_runner"]
-    config["max_duration"] = _duration_text(
-        max(request.compute.bounded_duration_seconds for request in requests)
-    )
+    durations = []
+    for request in requests:
+        duration = request.compute.bounded_duration_seconds
+        if duration is None:
+            raise ValueError("Shared training requires a finite task duration while worker sessions cannot renew")
+        durations.append(duration)
+    config["max_duration"] = _duration_text(max(durations))
     config["retry"] = {"on_events": ["no-capacity"], "duration": "5m"}
     config["tags"] = {"managed-by": "gradlab", "gradlab-allocation-id": first.task_name}
     return config

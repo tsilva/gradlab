@@ -923,6 +923,19 @@ class RunSupervisorTests(unittest.TestCase):
         self.assertIsNone(receipt["drain"]["calibration_host_load"])
         self.assertIsNone(receipt["drain"]["wandb_final_drain_seconds"])
 
+    def test_step_budget_run_can_drain_without_a_task_deadline(self) -> None:
+        supervisor = self.supervisor()
+        compute = {
+            **supervisor.manifest.compute,
+            "request": {**supervisor.manifest.compute["request"], "max_duration_seconds": None},
+            "selected": {**supervisor.manifest.compute["selected"], "max_duration_seconds": None},
+        }
+        supervisor.manifest = replace(supervisor.manifest, compute=compute)
+        supervisor.manifest.validate()
+        with patch.object(supervisor, "drain_iteration", return_value=(0, True)) as drain:
+            supervisor._drain()
+        drain.assert_called_once_with()
+
     def test_wandb_finish_allows_upload_headroom_within_task_deadline(self) -> None:
         supervisor = self.supervisor()
         supervisor.store.init()

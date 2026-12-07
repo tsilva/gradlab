@@ -109,7 +109,7 @@ def default_liveness_policy() -> dict[str, float]:
 def validate_liveness_policy(
     value: object,
     *,
-    max_duration_seconds: int,
+    max_duration_seconds: int | None,
 ) -> dict[str, float]:
     if not isinstance(value, Mapping):
         raise ValueError("liveness must be a mapping")
@@ -128,7 +128,7 @@ def validate_liveness_policy(
         if not math.isfinite(number) or number <= 0:
             raise ValueError(f"liveness.{key} must be finite and positive")
         normalized[key] = number
-    if normalized["startup_timeout_seconds"] >= int(max_duration_seconds):
+    if max_duration_seconds is not None and normalized["startup_timeout_seconds"] >= max_duration_seconds:
         raise ValueError("liveness startup timeout must be below the selected max duration")
     teardown_and_drain = (
         normalized["result_exit_grace_seconds"]
@@ -330,6 +330,12 @@ class RunManifest(_CurrentContract):
                     )
                 continue
             duration = value.get("max_duration_seconds")
+            if (
+                "max_duration_seconds" in value
+                and duration is None
+                and (value["kind"] == "local" or (label == "request" and value["kind"] == "auto"))
+            ):
+                continue
             if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
                 raise ValueError(f"compute.{label}.max_duration_seconds must be positive")
         resume_checkpoint = self.compute.get("resume_checkpoint")
@@ -341,9 +347,11 @@ class RunManifest(_CurrentContract):
                     "local-process runs cannot declare remote liveness or Modal evaluation"
                 )
         else:
+            if selected["max_duration_seconds"] is None and self.compute.get("agent_vault") is not None:
+                raise ValueError("A fixed worker session requires a finite task duration")
             validate_liveness_policy(
                 self.liveness,
-                max_duration_seconds=int(selected["max_duration_seconds"]),
+                max_duration_seconds=selected["max_duration_seconds"],
             )
             _require_text(self.compute.get("dstack_task"), "compute.dstack_task")
             _require_text(

@@ -5,7 +5,7 @@ training intents in the existing durable job queue.
 
 The data-only batch names its exact clean pushed source, local target, admission
 deadline, optional predecessor Run and ordered intents. Each intent records a
-stable submission key, recipe path, seed, overrides, purpose and whole-task bound.
+stable submission key, recipe path, seed, overrides, purpose and any explicit task time limit.
 The worker performs recipe-aware preflight and exact-source admission only when
 the preceding Run is terminal. It creates no worker capability while waiting.
 
@@ -82,8 +82,10 @@ sequential Runs. Each individual Run took about 49% longer.
    future UNIX timestamp in seconds. Choose a unique `batch_id` and, if the
    batch must wait for another Run, set `after_run` to its ID.
 3. Give each entry in `intents` a unique `key`, a repository-relative
-   `recipe` path, an integer `seed`, a `description`, and
-   `max_duration_seconds` (at most 21,600). Use `overrides` for the
+   `recipe` path, an integer `seed`, and a `description`. The
+   `max_duration_seconds` field sets an optional task limit. The current shared GPU route uses fixed
+   worker sessions and requires a task limit that fits the session and its
+   delivery margin. Use `overrides` for the
    intent's list of `key=value` strings. Set each intent's evaluation mode
    explicitly and keep it consistent with the experiment's evaluation plan.
 4. Enqueue with `python -m gradlab.experiment_batch enqueue --file BATCH.json`

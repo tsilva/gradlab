@@ -2236,26 +2236,29 @@ class RunSupervisor:
         )
         return activity, converged
 
+    def _task_deadline(self) -> float | None:
+        duration = self.manifest.compute["selected"]["max_duration_seconds"]
+        if duration is None:
+            return None
+        return parse_utc_datetime(self.manifest.created_at).timestamp() + duration
+
     def _drain(self) -> None:
-        task_deadline = (
-            parse_utc_datetime(self.manifest.created_at).timestamp()
-            + int(self.manifest.compute["selected"]["max_duration_seconds"])
-        )
+        task_deadline = self._task_deadline()
         self._drain_deadline = task_deadline
         try:
             self._drain_until(task_deadline)
         finally:
             self._drain_deadline = None
 
-    def _drain_until(self, task_deadline: float) -> None:
+    def _drain_until(self, task_deadline: float | None) -> None:
         stalled_since: float | None = None
         progress: tuple[int, int] | None = None
         while True:
-            if self.clock.time() >= task_deadline:
+            if task_deadline is not None and self.clock.time() >= task_deadline:
                 raise TimeoutError("whole-task deadline exhausted during delivery drain")
             activity, converged = self.drain_iteration()
             now = self.clock.monotonic()
-            if self.clock.time() >= task_deadline:
+            if task_deadline is not None and self.clock.time() >= task_deadline:
                 raise TimeoutError("whole-task deadline exhausted during delivery drain")
             if converged:
                 return
@@ -2485,17 +2488,11 @@ class RunSupervisor:
         projector = self.projector
         self.projector = None
         if projector is not None:
-            task_deadline = (
-                parse_utc_datetime(self.manifest.created_at).timestamp()
-                + int(self.manifest.compute["selected"]["max_duration_seconds"])
-            )
-            self.runtime.close_wandb(
-                projector,
-                timeout_seconds=min(
-                    WANDB_FINISH_TIMEOUT_SECONDS,
-                    max(1.0, task_deadline - self.clock.time()),
-                ),
-            )
+            task_deadline = self._task_deadline()
+            timeout = WANDB_FINISH_TIMEOUT_SECONDS
+            if task_deadline is not None:
+                timeout = min(timeout, max(1.0, task_deadline - self.clock.time()))
+            self.runtime.close_wandb(projector, timeout_seconds=timeout)
         return high_water
 
     def _training_success_evidence(self) -> dict[str, Any] | None:

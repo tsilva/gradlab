@@ -91,6 +91,13 @@ class DstackBackendTests(unittest.TestCase):
             {"cpu": "12..", "memory": "28GB..", "gpu": "1", "disk": "50GB.."},
         )
 
+    def test_local_config_can_use_the_recipe_as_its_only_training_budget(self) -> None:
+        compute = self.compute(max_duration_seconds=None)
+        config = render_task_config(self.task(compute=compute))
+        self.assertIsNone(compute.as_manifest()["max_duration_seconds"])
+        self.assertEqual(config["max_duration"], "off")
+        self.assertEqual(config["creation_policy"], "reuse")
+
     def test_shared_config_reserves_one_gpu_and_binds_distinct_member_sessions(self) -> None:
         task = allocation_id("test-shared")
         requests = []
@@ -175,6 +182,14 @@ class DstackBackendTests(unittest.TestCase):
                 max_price=1.0,
                 max_cost_usd=10.0,
             ).validate()
+
+    def test_paid_compute_keeps_the_time_and_cost_ceiling_with_no_duration_argument(self) -> None:
+        for cost, hours in ((3.0, 3), (100.0, 48)):
+            with self.subTest(cost=cost):
+                compute = self.compute(
+                    kind="spot", max_price=1.0, max_cost_usd=cost, max_duration_seconds=None,
+                )
+                self.assertEqual(compute.bounded_duration_seconds, hours * 3600)
 
     def test_auto_without_budget_waits_for_local_capacity(self) -> None:
         config = render_task_config(self.task(compute=self.compute(kind="auto")))

@@ -40,8 +40,11 @@ gradlab experiment launch \
   --follow
 ```
 
-The recipe path resolves the goal. Launch defaults to seed 12, automatic
-compute, and a 48-hour limit. Add `--json` for JSON Lines launch, status, and
+The recipe path resolves the goal. Launch defaults to seed 12 and automatic
+compute. On local compute the recipe's step budget and early-stop rules
+govern training by default. Pass `--max-duration` for an explicit local task
+limit. Routes with a fixed worker session currently require that option.
+Add `--json` for JSON Lines launch, status, and
 terminal events. Interrupting `--follow` detaches the client while the run
 continues. Launch without `--follow` to submit asynchronously. Use
 `gradlab experiment follow --run ID` to reattach or
@@ -77,8 +80,9 @@ default is MLflow.
 | Short CPU evaluation | Modal, dispatched by the training supervisor |
 
 `auto` never enters paid cloud compute without finite hourly-price and
-total-cost bounds. On-demand remains opt-in even with a budget. Every task has a
-finite `max_duration`.
+total-cost bounds. Paid compute uses the earlier of its cost ceiling and its
+time ceiling, which defaults to 48 hours. On-demand remains opt-in even
+with a budget.
 
 GradLab schedules one training container per single-GPU host or explicitly
 configured CPU-only local worker. The generic GPU workload floor remains

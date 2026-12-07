@@ -69,6 +69,11 @@ def _shared_member_staged(receipt: dict, allocation: str) -> bool:
     )
 
 
+def _duration_arguments(intent: dict) -> list[str]:
+    duration = intent.get("max_duration_seconds")
+    return ["--max-duration", str(duration)] if duration is not None else []
+
+
 def _command(payload: dict, arguments: list[str], *, follow: bool = False) -> list[str]:
     # A caller may explicitly supply a nonsecret argv executor. Never discover
     # launchers from checkout metadata or place capabilities in this vector.
@@ -246,8 +251,8 @@ class ExperimentBatch:
             if not (root / recipe).is_file() or recipe.suffix != ".yaml":
                 raise ValueError("Batch recipe is missing")
             duration = intent.get("max_duration_seconds")
-            if type(duration) is not int or not 1 <= duration <= 21600:
-                raise ValueError("Batch duration must be finite and at most six hours")
+            if duration is not None and (type(duration) is not int or duration < 1):
+                raise ValueError("An explicit batch duration must be a positive integer")
             if type(intent.get("seed")) is not int:
                 raise ValueError("Batch requires an explicit seed")
             if not isinstance(intent.get("description"), str) or not intent["description"].strip():
@@ -461,8 +466,7 @@ class ExperimentBatch:
                     str(intent["seed"]),
                     "--compute",
                     "local",
-                    "--max-duration",
-                    str(intent["max_duration_seconds"]),
+                    *_duration_arguments(intent),
                     "--existing-runtime-only",
                     "--submission-key",
                     intent["key"],
@@ -555,7 +559,7 @@ class ExperimentBatch:
                 p,
                 ["experiment", "launch", "--recipe-file", intent["recipe"], "--target", p["target"],
                  "--compute", "local", "--checkpoint-eval-backend", intent.get("checkpoint_eval_backend", "none"),
-                 "--seed", str(intent["seed"]), "--max-duration", str(intent["max_duration_seconds"]),
+                 "--seed", str(intent["seed"]), *_duration_arguments(intent),
                  "--existing-runtime-only", "--submission-key", intent["key"],
                  "--run-description", intent["description"],
                  "--stage-shared-allocation", task, json.dumps(p["shared_training"], separators=(",", ":")),

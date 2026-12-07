@@ -104,7 +104,6 @@ from gradlab.vizdoom_assets import (
 )
 
 
-DEFAULT_MAX_DURATION_SECONDS = 48 * 60 * 60
 DEFAULT_FOLLOW_TIMEOUT_SECONDS = 12 * 60 * 60
 LAUNCH_FOLLOW_DRAIN_GRACE_SECONDS = 12 * 60 * 60
 DEFAULT_LAUNCH_SEED = 12
@@ -394,7 +393,7 @@ def _operator_preflight(
     if selected_tracking["backend"] == "mlflow" and selected_tracking["delivery"] == "online":
         _preflight_mlflow_compute_route(ComputeRequest(
             kind="local", target=fleet.name, max_price=None, max_cost_usd=None,
-            allow_on_demand=False, max_duration_seconds=DEFAULT_MAX_DURATION_SECONDS,
+            allow_on_demand=False, max_duration_seconds=None,
         ))
     connection = _ensure_coordinator_connection(coordinator)
     token, token_source = resolve_dstack_token(coordinator)
@@ -560,7 +559,7 @@ def _compute(
         max_price=args.max_price,
         max_cost_usd=args.max_cost_usd,
         allow_on_demand=bool(args.allow_on_demand),
-        max_duration_seconds=int(args.max_duration),
+        max_duration_seconds=int(args.max_duration) if args.max_duration is not None else None,
     )
     request.validate()
     return request
@@ -936,6 +935,13 @@ def cmd_launch(args: argparse.Namespace) -> int:
         compute,
         resources=resources,
     )
+    duration = selected_compute.bounded_duration_seconds
+    vault_context = shared_context if allocation is not None else worker_context()
+    if vault_context is not None and duration is None:
+        raise OperatorConfigurationError(
+            "Local training has no time limit by default. This Agent Vault route has "
+            "fixed worker sessions and needs an explicit --max-duration until session rotation is configured."
+        )
     distillation_input_id = None
     backend = config["training_backend"]
     if backend["id"] == "gradlab.distill":
@@ -965,7 +971,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
     from gradlab.monitor_config import validate_monitoring_allocation
     validate_monitoring_allocation(config.get("checkpoint_monitoring"), source_sha=source_sha,
         image_digest=release.runtime_image_ref, resources=resources.as_manifest(),
-        duration=selected_compute.bounded_duration_seconds,
+        duration=duration,
         calibration_campaign=getattr(args, "monitor_calibration_id", None),
         hardware_allocation={"resources": resources.as_manifest(), "selected": selected_compute.as_manifest(), "offer": selected_offer})
     if vizdoom_iwad is not None:
@@ -1056,10 +1062,12 @@ def cmd_launch(args: argparse.Namespace) -> int:
     }
     if distillation_input_id is not None:
         manifest_compute["distillation_input_id"] = distillation_input_id
-    vault_context = shared_context if allocation is not None else worker_context()
     if allocation is not None:
         manifest_compute["shared_training"] = shared_policy.document()
     if vault_context is not None:
+        expires = parse_utc_datetime(vault_context["expires_at"]).timestamp()
+        if duration is None or expires <= time.time() + duration + 300:
+            raise OperatorConfigurationError("The worker session cannot cover the task and delivery margin")
         manifest_compute["agent_vault"] = vault_context
         dstack_backend.environment[vault_context["secret_ref"]] = os.environ[WORKER_CAPABILITY]
         # Preserve the capability only in the coordinator's existing encrypted
@@ -1197,7 +1205,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
             f"index={output['public_run_index_url']}"
         ),
         follow_timeout=(
-            float(selected_compute.bounded_duration_seconds) + LAUNCH_FOLLOW_DRAIN_GRACE_SECONDS
+            DEFAULT_FOLLOW_TIMEOUT_SECONDS
+            if duration is None else float(duration) + LAUNCH_FOLLOW_DRAIN_GRACE_SECONDS
         ),
     )
 
@@ -3001,7 +3010,7 @@ def build_parser() -> argparse.ArgumentParser:
     launch.add_argument(
         "--max-duration",
         type=_parse_duration,
-        default=DEFAULT_MAX_DURATION_SECONDS,
+        help="Optional local task time limit. Paid compute keeps its time and cost limits.",
     )
     launch.add_argument(
         "--rom-path",

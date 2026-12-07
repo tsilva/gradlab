@@ -172,7 +172,7 @@ def validate_monitoring_allocation(
         return
     if settings["task_cpus"] != resources["cpu"]:
         raise ValueError("monitoring must declare the full task CPU allocation")
-    if settings["whole_run_seconds"] > duration:
+    if duration is not None and settings["whole_run_seconds"] > duration:
         raise ValueError("monitoring whole-run deadline exceeds the task duration")
     if settings.get("allow_uncalibrated", False):
         return

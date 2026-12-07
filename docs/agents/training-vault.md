@@ -7,6 +7,11 @@ even when acknowledgement is lost: admission may have succeeded. The supervisor
 or expiry owns cleanup. Failures before child startup revoke an unused session.
 Resume uses the admitted reference; retry receives a fresh capability.
 
+The current fixed-session route requires an explicit `--max-duration` that
+fits the session with room for delivery. Local training without a task time
+limit requires a separately reviewed way to replace expiring worker sessions
+throughout the same Attempt.
+
 Keep the fixed coordinator, original storage buckets, role separation,
 conditional-object semantics and publication guards. Missing access fails closed.
 Each R2 gateway permits two upstream requests. Up to four additional requests
