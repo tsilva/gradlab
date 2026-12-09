@@ -11,10 +11,10 @@ they do not create a second scientific contract or replace command validation.
 | Compute policy and operator-local fleet/access facts | [`COMPUTE.md`](../../COMPUTE.md) and `~/.config/gradlab/instances.md` |
 | Metric names and scientific meaning | [`METRICS.md`](../../METRICS.md) |
 | Runtime versions and dependency resolution | [`pyproject.toml`](../../pyproject.toml) and `uv.lock` |
-| Workflow selection, authorization boundaries, and evidence interpretation | The matching `.codex/skills/<name>/SKILL.md` |
+| Workflow selection, authorization boundaries, and evidence interpretation | The matching `.agents/skills/<name>/SKILL.md` |
 | Detailed command procedures and unusual recovery cases | The selected skill's `references/` files |
-| Autoresearch search contract | [`search-policy.md`](../../.codex/skills/gradlab_autoresearch/references/search-policy.md) |
-| Model-preview editorial and provider policy | [`release-metadata.md`](../../.codex/skills/gradlab_upload-youtube-video/references/release-metadata.md) |
+| Autoresearch search contract | [`search-policy.md`](../../.agents/skills/gradlab_autoresearch/references/search-policy.md) |
+| Model-preview editorial and provider policy | [`release-metadata.md`](../../.agents/skills/gradlab_upload-youtube-video/references/release-metadata.md) |
 | Reservation, admission, identity, and integrity enforcement | Maintained controller/service code and its behavior tests |
 
 Apply root specification review at the task boundary; skill composition does not
@@ -46,7 +46,7 @@ intent again before finishing as required by the specification policy.
 | Import a completed supervised distillation | Use `gradlab import-supervised-run` with its closed evidence directory, corrected Hub bundle and expected Checkpoint SHA-256 |
 | Publish this unevaluated Checkpoint | `gradlab_upload-checkpoint`, Checkpoint Publication path |
 | Publish this accepted Policy to HF/YouTube | `gradlab_publish-policy-release`, with the accepted-release draft approval |
-| Create or refresh this game's public dashboard | `gradlab_upload-checkpoint`, [dashboard procedure](../../.codex/skills/gradlab_upload-checkpoint/references/dashboard.md) |
+| Create or refresh this game's public dashboard | `gradlab_upload-checkpoint`, [dashboard procedure](../../.agents/skills/gradlab_upload-checkpoint/references/dashboard.md) |
 | Update this existing YouTube description | `gradlab_upload-youtube-video`, existing-video path |
 | Publish the next Python package release | `gradlab_build-release`, publication path |
 | Build a release candidate locally | `gradlab_build-release`, local-candidate path |

@@ -130,7 +130,7 @@ def test_create_and_reconcile_dashboard_after_lost_collection_ack(tmp_path):
     assert 'data-sort="trainingSteps"' in space.files["index.html"]
     assert 'id="replay-position"' in space.files["index.html"]
     checkout = Path(__file__).resolve().parents[1]
-    script = checkout / ".codex/skills/gradlab_upload-checkpoint/scripts/render_dashboard.py"
+    script = checkout / ".agents/skills/gradlab_upload-checkpoint/scripts/render_dashboard.py"
     offline = tmp_path / "offline"
     subprocess.run([sys.executable, str(script), str(tmp_path / "dashboard.json"), str(offline)], check=True)
     assert (offline / "index.html").read_text() == space.files["index.html"]

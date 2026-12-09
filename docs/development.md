@@ -47,7 +47,7 @@ rewritten pushes scan history reachable from the new head.
 
 `python3 scripts/release.py --validate` builds the committed remote `main` in
 GitHub Actions without publishing. The
-[release procedure](../.codex/skills/gradlab_build-release/SKILL.md) covers
+[release procedure](../.agents/skills/gradlab_build-release/SKILL.md) covers
 publication and candidate builds.
 
 See the [product specifications](../SPECS.md), [scoped requirements](specs/README.md),

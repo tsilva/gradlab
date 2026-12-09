@@ -15,7 +15,7 @@ requests inspect existing state.
 ## Prepare
 
 Apply the repository specification review once for this task. Read the shared
-[$private-skills_release-workflow](/Users/tsilva/.codex/skills/private-skills/private-skills_release-workflow/SKILL.md), which
+[$private-skills_release-workflow](/Users/tsilva/.agents/skills/private-skills_release-workflow/SKILL.md), which
 owns common preflight, authorization, monitoring, verification, and `$private-skills_push` use.
 If unavailable, report that dependency. Read the requested path in
 [operations.md](references/operations.md) for project-specific arguments and gates.

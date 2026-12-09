@@ -72,7 +72,7 @@ worker can migrate the first Mario dashboard from its published HTML and CSV.
 From the repository root, run the offline renderer on the reviewed data.
 
 ```sh
-python3 .codex/skills/gradlab_upload-checkpoint/scripts/render_dashboard.py public-data.json stage-dir
+python3 .agents/skills/gradlab_upload-checkpoint/scripts/render_dashboard.py public-data.json stage-dir
 ```
 
 The renderer writes only `index.html` and the normalized public

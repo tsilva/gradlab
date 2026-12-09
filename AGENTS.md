@@ -5,7 +5,7 @@
 When specifications exist, use `$private-skills_specs-author` for substantive work and
 specification changes. Follow its shared read/reuse cadence, provisional-scenario
 guidance, proportional detail, decision-based approval, and closing intent check.
-The maintained procedure is `/Users/tsilva/.codex/skills/private-skills/private-skills_specs-author/SKILL.md`.
+The maintained procedure is `/Users/tsilva/.agents/skills/private-skills_specs-author/SKILL.md`.
 
 ## Scoped Specifications
 
@@ -21,9 +21,9 @@ admitted worker. Preserve active immutable run snapshots and the
 [worker-access contract](docs/agents/training-vault.md).
 
 Follow the applicable outbound approval policy and
-[$gradlab_upload-checkpoint](.codex/skills/gradlab_upload-checkpoint/SKILL.md)
+[$gradlab_upload-checkpoint](.agents/skills/gradlab_upload-checkpoint/SKILL.md)
 for Checkpoint uploads or
-[$gradlab_publish-policy-release](.codex/skills/gradlab_publish-policy-release/SKILL.md)
+[$gradlab_publish-policy-release](.agents/skills/gradlab_publish-policy-release/SKILL.md)
 for accepted Policy Releases. Standalone Hub maintenance does not qualify LFS/Xet transfers,
 YouTube, Modal or durable Publication; those operations need their own
 compatible access and workflow.
@@ -45,9 +45,9 @@ When changing dstack host behavior, preserve the root-owned runtime-image cleanu
 
 ## Training Runs
 
-- For orchestration certification, lifecycle validation, or debugging, use `$gradlab_certify-lifecycle` in `.codex/skills/gradlab_certify-lifecycle`.
-- For dstack-backed launch, monitoring, or selected-checkpoint evaluation, use `$gradlab_launch-experiment` in `.codex/skills/gradlab_launch-experiment`; its recovery matrix governs observe and authorized repair modes. Delegate active-run potential-bug diagnosis to the read-only `training_run_investigator`.
-- For numeric SB3 PPO/A2C tuning within the fixed training-only search contract, use `$gradlab_autoresearch` in `.codex/skills/gradlab_autoresearch`. Requests involving architecture, rollout settings, rewards, categorical choices, or other backends need an explicit experiment plan rather than silently narrowing their scope.
+- For orchestration certification, lifecycle validation, or debugging, use `$gradlab_certify-lifecycle` in `.agents/skills/gradlab_certify-lifecycle`.
+- For dstack-backed launch, monitoring, or selected-checkpoint evaluation, use `$gradlab_launch-experiment` in `.agents/skills/gradlab_launch-experiment`; its recovery matrix governs observe and authorized repair modes. Delegate active-run potential-bug diagnosis to the read-only `training_run_investigator`.
+- For numeric SB3 PPO/A2C tuning within the fixed training-only search contract, use `$gradlab_autoresearch` in `.agents/skills/gradlab_autoresearch`. Requests involving architecture, rollout settings, rewards, categorical choices, or other backends need an explicit experiment plan rather than silently narrowing their scope.
 - Before operating training or evaluation, read the shared conventions in [`docs/agents/workflows.md`](docs/agents/workflows.md). Scientific requirements remain authoritative in `SPECS.md` and the matching scoped specification; commands enforce their executable checks.
 
 ## Metrics
@@ -62,8 +62,8 @@ When changing dstack host behavior, preserve the root-owned runtime-image cleanu
 - Use `$gradlab_upload-checkpoint` for Checkpoint Publication and `$gradlab_publish-policy-release` for accepted Policy Releases. An ambiguous combined-model upload needs an explicit workflow choice before public writes. Use `$private-skills_model-card-author` for generated-card quality.
 - Whenever a Checkpoint update changes the default model revision in a Hugging Face collection with a dashboard, refresh and verify the corresponding dashboard rows in the same publication task. Prepare the exact Space draft as part of the task and follow the applicable approval policy. See [Publication](docs/specs/publication.md).
 - **Mario dashboard publication.** The owner grants standing approval to publish routine updates to the existing public Hugging Face Space `tsilva/SuperMarioBros-Nes-v0_Dashboard` on `main` as part of an authorized GradLab task. This exception to draft approval covers verified checkpoint links, evaluation results, protocol descriptions, and associated replay links in the dashboard and its data files. Prepare and validate the exact draft, check the current Space revision, use an approved transport, and verify the live result after publication. Changes to the destination, visibility, access, or credentials and publication to other repositories follow their own approval rules.
-- For standalone YouTube maintenance, use `$gradlab_upload-youtube-video` in `.codex/skills/gradlab_upload-youtube-video`. Its `references/release-metadata.md` owns preview policy; checkpoint-release previews use the durable publisher.
-- For GradLab Python releases, use `$gradlab_build-release` in `.codex/skills/gradlab_build-release`, which composes the shared `$private-skills_release-workflow`. The project launcher prepares metadata and pushes the release tag; GitHub Actions owns source validation, all release builds, artifact audits, and trusted publication. Normal release or validation requests do not build locally.
+- For standalone YouTube maintenance, use `$gradlab_upload-youtube-video` in `.agents/skills/gradlab_upload-youtube-video`. Its `references/release-metadata.md` owns preview policy; checkpoint-release previews use the durable publisher.
+- For GradLab Python releases, use `$gradlab_build-release` in `.agents/skills/gradlab_build-release`, which composes the shared `$private-skills_release-workflow`. The project launcher prepares metadata and pushes the release tag; GitHub Actions owns source validation, all release builds, artifact audits, and trusted publication. Normal release or validation requests do not build locally.
 
 ## Dependencies
 
