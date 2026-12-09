@@ -213,34 +213,51 @@ class R2Bucket:
         return parsed.netloc, parsed.path.lstrip("/")
 
     def _s3_client(self):
-        if self._client is None:
-            import boto3
-            from botocore.config import Config
+        vault_mode = self.config.transport == "agent-vault"
+        cached = self._client
+        if cached is not None:
+            if not vault_mode:
+                return cached
+            previous_proxy = cached.client.meta.config.proxies["https"]
+            if os.environ.get("HTTP_PROXY") == os.environ.get("HTTPS_PROXY") == previous_proxy:
+                return cached
 
-            from botocore import UNSIGNED
-            from gradlab.training_vault import SafeS3Client, validate_session
+        import boto3
+        from botocore import UNSIGNED
+        from botocore.config import Config
 
-            vault_mode = self.config.transport == "agent-vault"
-            proxy = validate_session() if vault_mode else None
-            client = boto3.client(
-                "s3",
-                endpoint_url=self.config.endpoint_url,
-                region_name=self.config.region,
-                aws_access_key_id=self.config.access_key_id,
-                aws_secret_access_key=self.config.secret_access_key,
-                config=Config(
-                    signature_version=UNSIGNED if vault_mode else "s3v4",
-                    s3={"addressing_style": "path"},
-                    connect_timeout=5,
-                    read_timeout=30,
-                    retries={"max_attempts": 2},
-                    **({"proxies": {"http": proxy, "https": proxy},
-                        "request_checksum_calculation": "when_required",
-                        "response_checksum_validation": "when_required"} if vault_mode else {}),
-                ),
-            )
-            self._client = SafeS3Client(client) if vault_mode else client
-        return self._client
+        from gradlab.training_vault import PROXY_ADDRESS, SafeS3Client, TrainingVaultError, validate_session
+
+        # Botocore caches proxy authentication when constructing a client.
+        # Revalidate a replacement before using it for any new R2 operation.
+        proxy = None
+        if vault_mode:
+            environment = dict(os.environ)
+            if cached is not None:
+                previous_address = urlparse(previous_proxy).netloc.rsplit("@", 1)[-1]
+                if environment.get(PROXY_ADDRESS) != previous_address:
+                    raise TrainingVaultError("Training Vault replacement must use the original proxy")
+            proxy = validate_session(environment)
+        client = boto3.client(
+            "s3",
+            endpoint_url=self.config.endpoint_url,
+            region_name=self.config.region,
+            aws_access_key_id=self.config.access_key_id,
+            aws_secret_access_key=self.config.secret_access_key,
+            config=Config(
+                signature_version=UNSIGNED if vault_mode else "s3v4",
+                s3={"addressing_style": "path"},
+                connect_timeout=5,
+                read_timeout=30,
+                retries={"max_attempts": 2},
+                **({"proxies": {"http": proxy, "https": proxy},
+                    "request_checksum_calculation": "when_required",
+                    "response_checksum_validation": "when_required"} if vault_mode else {}),
+            ),
+        )
+        bound = SafeS3Client(client) if vault_mode else client
+        self._client = bound
+        return bound
 
     def put_bytes(
         self,

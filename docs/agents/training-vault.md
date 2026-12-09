@@ -8,9 +8,21 @@ or expiry owns cleanup. Failures before child startup revoke an unused session.
 Resume uses the admitted reference; retry receives a fresh capability.
 
 The current fixed-session route requires an explicit `--max-duration` that
-fits the session with room for delivery. Local training without a task time
-limit requires a separately reviewed way to replace expiring worker sessions
-throughout the same Attempt.
+fits the session with room for delivery. An uncapped route must keep session
+issuance in the trusted broker. Only that broker may create a replacement,
+using the original GradLab worker bundle and its seven-hour lifetime.
+
+Renewal must use a broker-owned admission record that binds the Run, Attempt,
+coordinator, task and original worker bundle. Require fresh coordinator state
+and member-specific liveness for a shared task. Worker-writable Run records
+can supply cancellation, terminal or lease evidence, but cannot establish
+admission or activity on their own. An expired session or inconclusive check
+cannot authorize a replacement. Stop issuing on cancellation, completion or
+lost liveness and retire outstanding sessions. Deliver replacements only to
+the bound supervisor through an authenticated, memory-only handoff. Verify
+that the actual storage and metrics clients adopt the replacement before
+retiring the old session. Keep session IDs and expiry metadata for auditing,
+and keep all issuing and worker tokens out of receipts.
 
 Keep the fixed coordinator, original storage buckets, role separation,
 conditional-object semantics and publication guards. Missing access fails closed.

@@ -7,7 +7,7 @@ import pytest
 
 from gradlab import training_vault as vault
 from gradlab.operator_credentials import load_operator_environment
-from gradlab.r2_store import BucketConfig
+from gradlab.r2_store import BucketConfig, R2Bucket
 
 
 @pytest.fixture
@@ -33,6 +33,32 @@ def test_r2_configuration_selects_unsigned_broker_transport_with_only_markers(se
     assert config.transport == "agent-vault"
     assert config.access_key_id == vault.MARKERS["GRADLAB_CONTROL_R2_ACCESS_KEY_ID"]
     assert config.secret_access_key == vault.MARKERS["GRADLAB_CONTROL_R2_SECRET_ACCESS_KEY"]
+
+
+def test_cached_r2_client_rebinds_only_to_a_valid_replacement_session(session):
+    with patch.dict("os.environ", session, clear=True):
+        bucket = R2Bucket(BucketConfig.from_env("GRADLAB_CONTROL_R2"))
+        original = bucket._s3_client()
+        assert bucket._s3_client() is original
+
+        replacement_proxy = session["HTTPS_PROXY"].replace("syntheticCapability", "replacement")
+        with patch.dict("os.environ", {"HTTPS_PROXY": replacement_proxy}):
+            with pytest.raises(vault.TrainingVaultError, match="pinned native Vault proxy"):
+                bucket._s3_client()
+
+        other_proxy = replacement_proxy.replace(":17323", ":17324")
+        with patch.dict("os.environ", {
+            "HTTP_PROXY": other_proxy, "HTTPS_PROXY": other_proxy,
+            vault.PROXY_ADDRESS: "127.0.0.1:17324",
+        }):
+            with pytest.raises(vault.TrainingVaultError, match="use the original proxy"):
+                bucket._s3_client()
+
+        with patch.dict("os.environ", {"HTTP_PROXY": replacement_proxy, "HTTPS_PROXY": replacement_proxy}):
+            replacement = bucket._s3_client()
+            assert replacement is not original
+            assert replacement.client.meta.config.proxies == dict.fromkeys(("http", "https"), replacement_proxy)
+            assert bucket._s3_client() is replacement
 
 
 @pytest.mark.parametrize("change", [
