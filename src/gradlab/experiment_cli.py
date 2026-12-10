@@ -367,13 +367,21 @@ def _operator_preflight(
             validate_mlflow_access(mlflow_uri, selected_tracking)
         try:
             if selected_tracking["backend"] == "mlflow":
-                from mlflow.tracking import MlflowClient
-                from gradlab.mlflow_tls import private_mlflow_ca_context
+                from gradlab.training_vault import PROXY_ADDRESS, selected as vault_selected
 
-                with private_mlflow_ca_context():
-                    MlflowClient(
-                        tracking_uri=mlflow_uri
-                    ).get_experiment_by_name("gradlab-preflight")
+                mlflow_tunnel = getattr(environment_report, "mlflow_tunnel", None)
+                if (mlflow_tunnel is not None and mlflow_auth_mode(selected_tracking) == "network"
+                        and vault_selected() and os.environ.get(PROXY_ADDRESS) == "127.0.0.1:8283"):
+                    from gradlab.mlflow_access import probe_mlflow_network_route
+
+                    probe_mlflow_network_route(mlflow_uri, mlflow_tunnel)
+                else:
+                    from mlflow.tracking import MlflowClient
+
+                    from gradlab.mlflow_tls import private_mlflow_ca_context
+
+                    with private_mlflow_ca_context():
+                        MlflowClient(tracking_uri=mlflow_uri).get_experiment_by_name("gradlab-preflight")
             else:
                 import wandb
 

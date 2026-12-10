@@ -99,6 +99,8 @@ through the shared Vault proxy. Each member receives a separate 24-hour R2
 grant through its encrypted dstack secret reference. The supervisor uses it
 through the HTTPS S3 endpoint and strips storage credentials from the learner
 environment. Shared goal catalog projection stays with the operator.
+The Mac preflights network-authenticated MLflow over its configured managed
+SSH route. The workers use the private HTTPS URI frozen for the fleet.
 
 Set `GRADLAB_DIRECT_R2_ISSUER_COMMAND` to a reviewed JSON argv array beginning
 with an absolute executable. The issuer consumes a single JSON request on a

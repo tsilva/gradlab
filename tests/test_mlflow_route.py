@@ -4,6 +4,7 @@ import os
 import socket
 import threading
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -53,6 +54,32 @@ def test_service_address_uses_scheme_default_port() -> None:
     assert mlflow_service_address(URI) == ("10.0.0.5", 5443)
     with pytest.raises(OperatorConfigurationError):
         mlflow_service_address("file:///tmp/mlruns")
+
+
+def test_network_probe_uses_managed_route_without_operator_proxy(monkeypatch) -> None:
+    import requests
+
+    from gradlab import mlflow_route
+    from gradlab.mlflow_access import probe_mlflow_network_route
+
+    configure = MagicMock()
+    monkeypatch.setattr(mlflow_route, "configure_mlflow_route", configure)
+    monkeypatch.setenv("MLFLOW_AUTH_MODE", "network")
+    monkeypatch.delenv("GRADLAB_MLFLOW_TLS_CA_B64", raising=False)
+    mocked_session = MagicMock()
+    monkeypatch.setattr(requests, "Session", lambda: mocked_session)
+    session = mocked_session.__enter__.return_value
+    response = session.get.return_value.__enter__.return_value
+    response.status_code = 404
+    response.raw.read.return_value = b'{"error_code": "RESOURCE_DOES_NOT_EXIST"}'
+
+    probe_mlflow_network_route(URI, TUNNEL)
+
+    assert session.trust_env is False
+    configure.assert_called_once_with(URI, TUNNEL)
+    assert session.get.call_args.args[0] == URI + "/api/2.0/mlflow/experiments/get-by-name"
+    assert session.get.call_args.kwargs["verify"] is True
+    assert session.get.call_args.kwargs["allow_redirects"] is False
 
 
 def test_directly_reachable_service_opens_no_tunnel() -> None:

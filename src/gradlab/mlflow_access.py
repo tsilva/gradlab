@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import socket
 from collections.abc import Mapping
 from urllib.parse import urlparse
 
-from gradlab.operator_credentials import OperatorConfigurationError
+from gradlab.operator_credentials import OperatorConfigurationError, SshTunnelProfile
 
 
 AUTH_MODE_ENV = "MLFLOW_AUTH_MODE"
@@ -83,3 +84,32 @@ def validate_mlflow_access(uri: str, tracking: Mapping | None = None) -> None:
         raise OperatorConfigurationError(
             "network MLflow authentication requires a non-loopback private address"
         )
+
+
+def probe_mlflow_network_route(uri: str, tunnel: SshTunnelProfile) -> None:
+    """Check the private writer through its managed SSH route without service credentials."""
+    import requests
+
+    from gradlab.mlflow_route import configure_mlflow_route
+    from gradlab.mlflow_tls import private_mlflow_ca_context
+
+    validate_mlflow_access(uri, {"auth_mode": "network"})
+    configure_mlflow_route(uri, tunnel)
+    private_ca = bool(os.environ.get("GRADLAB_MLFLOW_TLS_CA_B64"))
+    with private_mlflow_ca_context(), requests.Session() as session:
+        session.trust_env = False
+        with session.get(
+            uri.rstrip("/") + "/api/2.0/mlflow/experiments/get-by-name",
+            params={"experiment_name": "gradlab-preflight"},
+            verify=os.environ["REQUESTS_CA_BUNDLE"] if private_ca else True,
+            allow_redirects=False,
+            timeout=(5, 10),
+            stream=True,
+        ) as response:
+            if response.status_code in {200, 404}:
+                document = json.loads(response.raw.read(16384, decode_content=True))
+                if response.status_code == 200 and isinstance(document.get("experiment"), dict):
+                    return
+                if response.status_code == 404 and document.get("error_code") == "RESOURCE_DOES_NOT_EXIST":
+                    return
+            raise OperatorConfigurationError("The private MLflow read probe failed")
