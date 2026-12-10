@@ -7,7 +7,7 @@ import tempfile
 import urllib.request
 from collections.abc import Iterator, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
@@ -50,10 +50,11 @@ class BucketConfig:
     uri: str
     endpoint_url: str = ""
     region: str = "auto"
-    access_key_id: str = ""
-    secret_access_key: str = ""
+    access_key_id: str = field(default="", repr=False)
+    secret_access_key: str = field(default="", repr=False)
     public_base_url: str = ""
     transport: str = "s3"
+    session_token: str = field(default="", repr=False)
 
     @classmethod
     def from_env(
@@ -82,6 +83,7 @@ class BucketConfig:
                 else ""
             ),
             transport="agent-vault" if vault_mode else "s3",
+            session_token=_clean_env(values.get(f"{normalized}_SESSION_TOKEN")),
         )
         config.validate(public=public, label=normalized)
         return config
@@ -107,6 +109,11 @@ class BucketConfig:
             raise ValueError(
                 f"{label}_URI must use s3://bucket[/prefix] or file:///path"
             )
+        if self.session_token and (
+            self.transport != "s3" or parsed.scheme != "s3"
+            or urlparse(self.endpoint_url).scheme != "https"
+        ):
+            raise ValueError(f"{label}_SESSION_TOKEN requires direct HTTPS S3 transport")
         if parsed.scheme == "s3":
             if not self.endpoint_url:
                 raise ValueError(f"{label}_ENDPOINT_URL is not set")
@@ -244,6 +251,7 @@ class R2Bucket:
             region_name=self.config.region,
             aws_access_key_id=self.config.access_key_id,
             aws_secret_access_key=self.config.secret_access_key,
+            aws_session_token=self.config.session_token or None,
             config=Config(
                 signature_version=UNSIGNED if vault_mode else "s3v4",
                 s3={"addressing_style": "path"},
@@ -505,6 +513,8 @@ class R2Bucket:
                 yield {"key": path.relative_to(root).as_posix(), "size": path.stat().st_size}
             return
         bucket, object_prefix = self._s3_parts(normalized)
+        if self.config.session_token and normalized and prefix.endswith("/"):
+            object_prefix += "/"
         paginator = self._s3_client().get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=bucket, Prefix=object_prefix):
             for row in page.get("Contents") or []:

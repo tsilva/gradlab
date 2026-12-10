@@ -108,7 +108,7 @@ def main(arguments=None):
     allowed = {
         "experiment": {
             "operator-preflight", "launch", "status", "follow", "logs", "cancel",
-            "retry", "resume-submit", "reconcile", "submit-shared",
+            "retry", "resume-submit", "reconcile", "submit-shared", "retire-direct-r2",
         },
         "autoresearch": {"reconcile", "collect-training-evidence"},
     }

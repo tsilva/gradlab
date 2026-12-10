@@ -232,6 +232,11 @@ class ExperimentBatch:
             policy = SharedTraining.from_document(p["shared_training"])
             if not 2 <= len(intents) <= policy.max_concurrent_runs:
                 raise ValueError("A shared batch requires one fixed allocation within its configured limit")
+        worker_access = p.get("worker_access", "agent-vault")
+        if worker_access not in {"agent-vault", "direct-r2"} or (
+            worker_access == "direct-r2" and "shared_training" not in p
+        ):
+            raise ValueError("Direct R2 worker access requires a shared batch")
         keys = set()
         for intent in intents:
             if not isinstance(intent, dict) or not re.fullmatch(
@@ -253,6 +258,12 @@ class ExperimentBatch:
             duration = intent.get("max_duration_seconds")
             if duration is not None and (type(duration) is not int or duration < 1):
                 raise ValueError("An explicit batch duration must be a positive integer")
+            if worker_access == "direct-r2":
+                from gradlab.direct_r2_access import check_duration
+
+                check_duration(duration)
+                if intent.get("checkpoint_eval_backend", "none") != "none":
+                    raise ValueError("Direct R2 batches require disabled checkpoint evaluation")
             if type(intent.get("seed")) is not int:
                 raise ValueError("Batch requires an explicit seed")
             if not isinstance(intent.get("description"), str) or not intent["description"].strip():
@@ -555,6 +566,8 @@ class ExperimentBatch:
             options = []
             for override in intent.get("overrides", []):
                 options += ["--set", override]
+            if p.get("worker_access") == "direct-r2":
+                options += ["--worker-access", "direct-r2"]
             receipt = _call(
                 p,
                 ["experiment", "launch", "--recipe-file", intent["recipe"], "--target", p["target"],
@@ -618,6 +631,13 @@ class ExperimentBatch:
             dstack = status.get("dstack") or {}
             terminal = status.get("attempt_terminal") or {}
             completed = status.get("completed") is True
+            if (p.get("worker_access") == "direct-r2" and not detail.get("worker_credentials_retired")
+                    and status.get("shared_allocation") == task and dstack.get("terminal") is True):
+                result = _call(p, ["experiment", "retire-direct-r2", "--run", run],
+                               work / (run + ".worker-retirement.json"))
+                if result.get("run_id") != run or result.get("retired") is not True:
+                    raise RuntimeError("Direct R2 worker cleanup could not be verified")
+                detail["worker_credentials_retired"] = True
             observed = (
                 status.get("run_id") == run
                 and status.get("attempt_id") == detail["attempt_id"]

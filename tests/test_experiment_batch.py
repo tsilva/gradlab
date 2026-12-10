@@ -16,7 +16,7 @@ RUN = "gradlab-" + "a" * 32
 SHA = "b" * 40
 
 
-def setup_job(tmp_path, *, count=2, after_run=None, shared=False):
+def setup_job(tmp_path, *, count=2, after_run=None, shared=False, direct_r2=False):
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "gradlab"\n')
     (tmp_path / "src/gradlab").mkdir(parents=True)
     recipe = "experiments/goals/Mario/Level1-1/recipes/ppo.yaml"
@@ -48,6 +48,8 @@ def setup_job(tmp_path, *, count=2, after_run=None, shared=False):
             "max_concurrent_runs": count, "member_ram_mib": 8192,
             "member_vram_mib": 3072, "member_disk_mib": 2048,
         }
+    if direct_r2:
+        payload["worker_access"] = "direct-r2"
     store = JobStore(payload["queue_root"])
     admitted = store.enqueue(
         job_type=batch.TYPE,
@@ -128,8 +130,9 @@ def test_shared_allocation_claim_prevents_duplicate_apply(tmp_path, monkeypatch)
                       "--run", run_ids[0], "--run", run_ids[1]]]
 
 
-def test_claimed_shared_batch_stages_each_member_before_applying(tmp_path, monkeypatch):
-    store, job = setup_job(tmp_path, shared=True)
+@pytest.mark.parametrize("direct_r2", [False, True])
+def test_claimed_shared_batch_stages_each_member_before_applying(tmp_path, monkeypatch, direct_r2):
+    store, job = setup_job(tmp_path, shared=True, direct_r2=direct_r2)
     task = batch.allocation_id(job["payload"]["batch_id"])
     git_ready(monkeypatch)
     run_ids = (RUN, "gradlab-" + "c" * 32)
@@ -138,6 +141,10 @@ def test_claimed_shared_batch_stages_each_member_before_applying(tmp_path, monke
     def command(_payload, arguments, _path):
         calls.append(arguments[1])
         if arguments[1] == "launch":
+            if direct_r2:
+                assert arguments[arguments.index("--worker-access") + 1] == "direct-r2"
+            else:
+                assert "--worker-access" not in arguments
             key = arguments[arguments.index("--submission-key") + 1]
             return {"run_id": run_ids[int(key[-1])], "attempt_id": f"attempt-{key[-1]}",
                     "dstack": {"task": task, "status": "staged"}}
@@ -181,16 +188,22 @@ def submitted_shared_batch(store, job, *, fail_old_observers=False):
     return task, run_ids
 
 
+@pytest.mark.parametrize("direct_r2", [False, True])
 def test_shared_observation_recovers_existing_batch_and_keeps_cancellation_local(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, direct_r2,
 ):
-    store, job = setup_job(tmp_path, shared=True)
+    store, job = setup_job(tmp_path, shared=True, direct_r2=direct_r2)
     task, run_ids = submitted_shared_batch(store, job, fail_old_observers=True)
     job = store.claim_next()
     calls = []
+    retired = []
 
     def observe(_payload, arguments, _path):
         run = arguments[3]
+        if arguments[1] == "retire-direct-r2":
+            assert direct_r2 and calls.count(run) == 2
+            retired.append(run)
+            return {"run_id": run, "retired": True}
         assert arguments == ["experiment", "status", "--run", run, "--json"]
         index = run_ids.index(run)
         calls.append(run)
@@ -215,6 +228,7 @@ def test_shared_observation_recovers_existing_batch_and_keeps_cancellation_local
         job = store.claim_next()
     result = batch.ExperimentBatch().advance(job)
     assert result.state == "succeeded"
+    assert set(retired) == (set(run_ids) if direct_r2 else set())
     store.finish(job["job_id"], result)
     assert calls == [*run_ids, *run_ids]
     assert [row["state"] for row in store.subjects(job["job_id"])] == ["canceled", "succeeded"]

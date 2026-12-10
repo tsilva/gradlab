@@ -65,6 +65,13 @@ ROM mount, a local one-GPU fleet, and one brokered worker session per Attempt.
 Each intent can set `checkpoint_eval_backend` to `none` (the default) or
 `training-container`. Shared allocations do not yet support Checkpoint
 Monitoring, Modal evaluation or distillation input mounts.
+
+A shared batch can set `worker_access` to `direct-r2`. Each intent must use
+`checkpoint_eval_backend: none` and a finite duration below 24 hours with at
+least five minutes for delivery. Network-authenticated MLflow and local-only
+tracking are supported. The Mac issues credentials at shared submission. Each
+supervisor then connects directly to R2. See [worker access](training-vault.md#direct-r2-workers)
+for the issuer and cleanup requirements.
 CPU affinity is partitioned. RAM, VRAM and scratch reservations gate startup
 and leave headroom on the shared device and task. Use a resource profile
 measured for the workload, including Checkpoint and evaluation drain.

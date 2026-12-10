@@ -126,6 +126,31 @@ class DstackBackendTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "RAM"):
             render_shared_task_config(requests, policy=SharedTraining(3, 20000, 3072, 2048))
 
+    def test_direct_shared_config_passes_only_distinct_credential_references(self) -> None:
+        from gradlab.direct_r2_access import CAPABILITY, secret_ref
+
+        task = allocation_id("direct-test")
+        requests = []
+        for key in "abc":
+            attempt_id = f"attempt-{key * 16}"
+            requests.append(self.task(
+                task_name=task,
+                compute=self.compute(max_duration_seconds=23 * 3600),
+                manifest_uri=f"s3://control/{key}/manifest.json",
+                plain_env={"GRADLAB_TRAINING_TRANSPORT": "direct-r2",
+                           "GRADLAB_DIRECT_R2_ATTEMPT_ID": attempt_id},
+                secret_env=(),
+                secret_bindings={CAPABILITY: secret_ref(attempt_id)},
+                shared_manifest_sha256=key * 64,
+                working_directory=TRAIN_SOURCE_DIRECTORY,
+            ))
+        config = render_shared_task_config(requests, policy=SharedTraining(3, 8192, 3072, 2048))
+        text = json.dumps(config)
+        self.assertNotIn("HTTPS_PROXY", text)
+        self.assertNotIn("GRADLAB_CONTROL_R2_ACCESS_KEY_ID", text)
+        for key in "abc":
+            self.assertIn("${{ secrets." + secret_ref(f"attempt-{key * 16}") + " }}", text)
+
     def test_distillation_mount_is_bound_to_a_local_digest(self) -> None:
         digest = "a" * 64
         config = render_task_config(self.task(distillation_input_id=digest))

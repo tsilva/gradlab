@@ -256,13 +256,28 @@ class RunSupervisor:
         self.clock = self.runtime.clock
         self.observer = observer or NullLifecycleObserver()
         self.storage = storage or RunStorageConfig.from_env()
-        self.authority = authority or RunAuthority(self.storage, clock=self.clock)
+        scoped_run_id = os.environ.get("GRADLAB_DIRECT_R2_RUN_ID")
+        self.authority = authority or RunAuthority(self.storage, clock=self.clock, scoped_run_id=scoped_run_id)
         manifest_key = self.authority.control.key_from_uri(manifest_uri)
         document = self.authority.control.get_json(manifest_key)
         expected = os.environ.get("GRADLAB_SHARED_MANIFEST_SHA256")
         if expected is not None and canonical_json_sha256(document) != expected:
             raise ValueError("Shared allocation member manifest failed its identity check")
         self.manifest = _manifest_from_document(document)
+        if scoped_run_id is not None and (
+            self.manifest.run_id != scoped_run_id
+            or self.manifest.attempt_id != os.environ.get("GRADLAB_DIRECT_R2_ATTEMPT_ID")
+            or "direct_r2" not in self.manifest.compute
+            or self.storage.manifest_locations() != dict(self.manifest.storage)
+        ):
+            raise ValueError("Direct R2 worker manifest does not match its granted Attempt")
+        if scoped_run_id is not None:
+            from gradlab.direct_r2_access import DELIVERY_MARGIN_SECONDS
+
+            deadline = parse_utc_datetime(os.environ["GRADLAB_DIRECT_R2_EXPIRES_AT"]).timestamp()
+            duration = int(self.manifest.compute["selected"]["max_duration_seconds"])
+            if deadline <= self.clock.time() + duration + DELIVERY_MARGIN_SECONDS:
+                raise ValueError("Direct R2 worker grant cannot cover training and delivery")
         accepted_manifest_keys = {
             f"runs/{self.manifest.run_id}/manifest.json",
             f"runs/{self.manifest.run_id}/attempts/{self.manifest.attempt_id}/manifest.json",
@@ -883,6 +898,7 @@ class RunSupervisor:
                 or name.startswith("GRADLAB_CONTROL_R2_")
                 or name.startswith("GRADLAB_EVAL_R2_")
                 or name.startswith("GRADLAB_MODELS_R2_")
+                or name.startswith("GRADLAB_DIRECT_R2_")
                 or name.startswith("AWS_")
             ):
                 environment.pop(name, None)
@@ -1021,7 +1037,7 @@ class RunSupervisor:
         prefix = f"runs/{self.manifest.run_id}"
         control_keys = list(self.authority.control.iter_keys(f"{prefix}/attempts"))
         expiring_journal_keys = list(
-            self.authority.control.iter_keys(f"expiring-metric-journals/{self.manifest.run_id}")
+            self.authority.control.iter_keys(f"expiring-metric-journals/{self.manifest.run_id}/")
         )
         attempts = []
         for key in control_keys:

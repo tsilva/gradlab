@@ -657,6 +657,7 @@ def _task_name(run_id: str, attempt_id: str, *, initial: bool) -> str:
 
 
 def _task_request(manifest: RunManifest, *, manifest_uri: str) -> TaskRequest:
+    from gradlab.direct_r2_access import CAPABILITY, MODE as DIRECT_R2, secret_ref, storage_metadata
     compute = ComputeRequest(
         **dict(manifest.compute.get("selected") or manifest.compute["request"])
     )
@@ -674,7 +675,19 @@ def _task_request(manifest: RunManifest, *, manifest_uri: str) -> TaskRequest:
     bindings = {}
     extra_secrets = ()
     vault = manifest.compute.get("agent_vault")
-    if isinstance(vault, Mapping):
+    direct = manifest.compute.get("direct_r2")
+    required = _required_operator_environment(
+        run_checkpoint_eval_backend(manifest), getattr(manifest, "tracking", None),
+    )
+    if direct is not None:
+        ref = secret_ref(manifest.attempt_id)
+        if direct != {"secret_ref": ref} or not manifest.compute.get("shared_training") or vault is not None:
+            raise ValueError("Invalid direct R2 shared Attempt")
+        plain_env.update(storage_metadata(os.environ))
+        plain_env.update({MODE: DIRECT_R2, "GRADLAB_DIRECT_R2_ATTEMPT_ID": manifest.attempt_id})
+        bindings = {CAPABILITY: ref}
+        required = tuple(name for name in required if name not in STORAGE_SECRET_ENV)
+    elif isinstance(vault, Mapping):
         plain_env.update({
             MODE: "agent-vault", PROXY_ADDRESS: str(vault["proxy_address"]),
             CA_B64: os.environ[CA_B64], CA_PIN: os.environ[CA_PIN],
@@ -695,13 +708,7 @@ def _task_request(manifest: RunManifest, *, manifest_uri: str) -> TaskRequest:
         ),
         working_directory=str(manifest.compute.get("runtime_working_directory") or "/root/gradlab"),
         distillation_input_id=manifest.compute.get("distillation_input_id"),
-        secret_env=(
-            *_required_operator_environment(
-                run_checkpoint_eval_backend(manifest),
-                getattr(manifest, "tracking", None),
-            ),
-            *extra_secrets,
-        ),
+        secret_env=(*required, *extra_secrets),
         rom_mount=(
             DEFAULT_ROM_MOUNT
             if local
@@ -851,9 +858,15 @@ def _finish_launch_command(
 
 def cmd_launch(args: argparse.Namespace) -> int:
     from gradlab.dstack_backend import SharedTraining, validate_allocation_id
+    from gradlab.direct_r2_access import MODE as DIRECT_R2, check_duration, secret_ref
     from gradlab.training_vault import WORKER_CAPABILITY, worker_context
 
     allocation = getattr(args, "stage_shared_allocation", None)
+    direct_r2 = getattr(args, "worker_access", None) == DIRECT_R2
+    if direct_r2 and allocation is None:
+        raise ValueError("Direct R2 requires a shared local allocation")
+    if direct_r2 and WORKER_CAPABILITY in os.environ:
+        raise ValueError("Direct R2 requires an operator profile without delegated Vault worker sessions")
     shared_context = None
     if allocation is not None:
         allocation_id = validate_allocation_id(allocation[0])
@@ -862,9 +875,10 @@ def cmd_launch(args: argparse.Namespace) -> int:
             raise ValueError("Shared training requires a limit of at least two Runs")
         if args.compute != "local" or not args.target or args.follow:
             raise ValueError("Shared Attempts require an explicit local target and deferred observation")
-        shared_context = worker_context()
-        if shared_context is None:
-            raise OperatorConfigurationError("Shared training requires a finite brokered worker session")
+        if not direct_r2:
+            shared_context = worker_context()
+            if shared_context is None:
+                raise OperatorConfigurationError("Shared training requires a finite brokered worker session")
     root = repository_root()
     source_sha = clean_git_source_sha(root)
     branch = current_git_branch(root)
@@ -926,6 +940,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
             raise ValueError("Shared training requires local Checkpoint evaluation or none")
         if (config.get("checkpoint_monitoring") or {}).get("enabled"):
             raise ValueError("Shared training requires a separate Monitoring allocation calibration")
+    if direct_r2 and (checkpoint_eval_backend != "none" or resume_checkpoint is not None):
+        raise ValueError("Direct R2 requires fresh training with no checkpoint evaluation")
     env_provider = str(config["env_provider"])
     vizdoom_iwad = _bind_vizdoom_iwad_for_launch(
         env_provider=env_provider,
@@ -937,6 +953,10 @@ def cmd_launch(args: argparse.Namespace) -> int:
         local_target=(args.target if str(args.compute) in {"auto", "local"} else None),
         tracking=config["tracking"],
     )
+    if direct_r2 and config["tracking"]["delivery"] == "online" and (
+        config["tracking"]["backend"] != "mlflow" or mlflow_auth_mode() != "network"
+    ):
+        raise ValueError("Direct R2 requires network MLflow or local-only delivery")
     compute = _compute(
         args,
         default_local_fleet=str(preflight_report["compute"]["local_fleet"]),
@@ -949,6 +969,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
         resources=resources,
     )
     duration = selected_compute.bounded_duration_seconds
+    if direct_r2:
+        check_duration(duration)
     vault_context = shared_context if allocation is not None else worker_context()
     if vault_context is not None and duration is None:
         raise OperatorConfigurationError(
@@ -958,6 +980,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
     distillation_input_id = None
     backend = config["training_backend"]
     if backend["id"] == "gradlab.distill":
+        if direct_r2:
+            raise ValueError("Direct R2 shared training does not support distillation inputs")
         if selected_compute.kind != "local":
             raise ValueError("distillation input mounts require explicit local compute")
         dataset = backend["config"].get("dataset")
@@ -1050,6 +1074,12 @@ def cmd_launch(args: argparse.Namespace) -> int:
         portable_recipe,
         expected_sha256=recipe_sha256,
     )
+    if direct_r2:
+        authority.control.put_bytes(
+            authority.scoped_recipe_document_key(run_id, recipe_sha256),
+            authority.control.get_bytes(authority.recipe_document_key(recipe_sha256)),
+            create_only=True,
+        )
     fault_fixture = str(getattr(args, "supervision_fault_fixture", "") or "").strip()
     manifest_compute = {
         "checkpoint_eval_backend": checkpoint_eval_backend,
@@ -1077,6 +1107,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
         manifest_compute["distillation_input_id"] = distillation_input_id
     if allocation is not None:
         manifest_compute["shared_training"] = shared_policy.document()
+    if direct_r2:
+        manifest_compute["direct_r2"] = {"secret_ref": secret_ref(attempt_id)}
     if vault_context is not None:
         expires = parse_utc_datetime(vault_context["expires_at"]).timestamp()
         if duration is None or expires <= time.time() + duration + 300:
@@ -2506,13 +2538,14 @@ def _manifest_only_submission(
 def cmd_submit_shared(args: argparse.Namespace) -> int:
     from gradlab.dstack_backend import render_shared_task_config
     from gradlab.dstack_backend import SharedTraining, validate_allocation_id
+    from gradlab.direct_r2_access import check_duration, issue, issuer_command, secret_ref
     from gradlab.training_vault import selected
 
     allocation = validate_allocation_id(args.allocation)
     if not selected():
         raise OperatorConfigurationError("Shared submission requires the approved training Vault route")
     root = repository_root()
-    _, authority = _storage(root)
+    storage, authority = _storage(root)
     run_ids = [_require_run_id(value) for value in args.run]
     if len(run_ids) < 2 or len(set(run_ids)) != len(run_ids):
         raise ValueError("Shared submission requires distinct, staged Runs")
@@ -2520,12 +2553,16 @@ def cmd_submit_shared(args: argparse.Namespace) -> int:
         _manifest_only_submission(authority, run_id, quiet_seconds=0) for run_id in run_ids
     ]
     first = manifests[0]
+    direct_r2 = "direct_r2" in first.compute
+    if direct_r2:
+        issuer_command()
     policy = SharedTraining.from_document(first.compute.get("shared_training"))
     if any(
         manifest.compute.get("shared_training") != policy.document()
         or manifest.compute.get("dstack_task") != allocation
         or manifest.source_sha != first.source_sha
         or manifest.compute.get("runtime_input_sha256") != first.compute.get("runtime_input_sha256")
+        or ("direct_r2" in manifest.compute) != direct_r2
         for manifest in manifests
     ):
         raise ValueError("Each Attempt must bind the same allocation, policy, source and runtime")
@@ -2544,9 +2581,12 @@ def cmd_submit_shared(args: argparse.Namespace) -> int:
             manifest,
             manifest_uri=authority.control.uri(f"runs/{manifest.run_id}/manifest.json"),
         )
-        expires = parse_utc_datetime(str(manifest.compute["agent_vault"]["expires_at"]))
-        if expires.timestamp() <= time.time() + request.compute.bounded_duration_seconds + 300:
-            raise RuntimeError("A staged worker session cannot cover its finite task bound")
+        if direct_r2:
+            check_duration(request.compute.bounded_duration_seconds)
+        else:
+            expires = parse_utc_datetime(str(manifest.compute["agent_vault"]["expires_at"]))
+            if expires.timestamp() <= time.time() + request.compute.bounded_duration_seconds + 300:
+                raise RuntimeError("A staged worker session cannot cover its finite task bound")
         requests.append(request)
     render_shared_task_config(requests, policy=policy)
     try:
@@ -2576,8 +2616,34 @@ def cmd_submit_shared(args: argparse.Namespace) -> int:
         },
         create_only=True,
     )
+    if direct_r2:
+        task_duration = max(request.compute.bounded_duration_seconds for request in requests)
+        for manifest in manifests:
+            backend.environment[secret_ref(manifest.attempt_id)] = issue(manifest, storage, task_duration)
     task = backend.submit_shared(requests, policy=policy)
     print(json.dumps({"allocation": task.name, "status": task.status, "runs": run_ids}))
+    return 0
+
+
+def cmd_retire_direct_r2(args: argparse.Namespace) -> int:
+    from gradlab.direct_r2_access import secret_ref
+
+    root = repository_root()
+    _, authority = _storage(root)
+    run_id = _require_run_id(args.run_id)
+    state = authority.semantic_state(run_id)
+    attempt = _latest_attempt(state)
+    ref = secret_ref(str(attempt["attempt_id"]))
+    if attempt["compute"].get("direct_r2") != {"secret_ref": ref}:
+        raise ValueError("Run has no direct R2 worker credential reference")
+    backend, _ = _dstack_backend_for_attempt(root, authority, attempt)
+    if not backend.status(str(attempt["compute"]["dstack_task"])).terminal:
+        raise ValueError("Cannot retire direct R2 credentials until the dstack task releases")
+    backend.remove_direct_r2_secret(ref)
+    projected = authority._schedule_goal_catalog_projection(
+        str(attempt["goal_slug"]), event_id=f"direct-r2-{attempt['attempt_id']}",
+    )
+    print(json.dumps({"run_id": run_id, "retired": True, "catalog_projected": projected}))
     return 0
 
 
@@ -2665,6 +2731,8 @@ def cmd_retry(args: argparse.Namespace) -> int:
         raise RuntimeError("a scientifically successful run must not be retried")
     previous = _latest_attempt(state)
     previous_manifest = RunManifest.from_dict(previous)
+    if "direct_r2" in previous_manifest.compute:
+        raise ValueError("Retry of a direct R2 shared Attempt requires a new scoped admission workflow")
     attempt_terminal = _latest_attempt_terminal(state)
     dstack_backend, previous_binding = _dstack_backend_for_attempt(root, authority, previous)
     try:
@@ -3049,6 +3117,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     launch.add_argument("--json", action="store_true")
+    launch.add_argument("--worker-access", choices=("agent-vault", "direct-r2"), default="agent-vault")
     launch.add_argument("--stage-shared-allocation", nargs=2, metavar=("ID", "POLICY_JSON"),
                         help=argparse.SUPPRESS)
     launch.set_defaults(func=cmd_launch)
@@ -3057,6 +3126,9 @@ def build_parser() -> argparse.ArgumentParser:
     shared.add_argument("--allocation", required=True)
     shared.add_argument("--run", action="append", required=True)
     shared.set_defaults(func=cmd_submit_shared)
+    retire = commands.add_parser("retire-direct-r2", help="Remove a terminal worker's temporary credential grant.")
+    retire.add_argument("--run", dest="run_id", required=True)
+    retire.set_defaults(func=cmd_retire_direct_r2)
 
     operator_preflight = commands.add_parser(
         "operator-preflight",

@@ -14,9 +14,10 @@ import tempfile
 import time
 from pathlib import Path
 
+from gradlab.direct_r2_access import MODE as DIRECT_R2, activate
 from gradlab.dstack_backend import ALLOCATION_ENV, MEMBER_SECRET_PREFIX, SharedTraining
 from gradlab.run_contracts import DSTACK_STOP_DURATION_SECONDS
-from gradlab.training_vault import install_placeholders
+from gradlab.training_vault import MODE, install_placeholders
 
 
 _FIRST_WORKER_UID = 51000
@@ -125,9 +126,15 @@ def _spawn(
     env = {name: os.environ[name] for name in _IMAGE_ENV if name in os.environ}
     env.update(member["environment"])
     env.update({name: os.environ[name] for name in member["service_environment"]})
-    install_placeholders(env)
+    if env.get(MODE) == DIRECT_R2:
+        env.pop(MODE)
+        activate(capability, run_id=member["run_id"],
+                 attempt_id=env["GRADLAB_DIRECT_R2_ATTEMPT_ID"], environment=env)
+        env["GRADLAB_DIRECT_R2_RUN_ID"] = member["run_id"]
+    else:
+        install_placeholders(env)
+        env.update({"HTTP_PROXY": capability, "HTTPS_PROXY": capability})
     env.update({
-        "HTTP_PROXY": capability, "HTTPS_PROXY": capability,
         "HOME": str(workspace), "TMPDIR": str(workspace),
         "USER": f"gradlab-{uid}", "LOGNAME": f"gradlab-{uid}",
         "GRADLAB_RUN_WORK_ROOT": str(workspace),

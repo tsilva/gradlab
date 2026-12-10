@@ -88,3 +88,33 @@ immutable published-source snapshots during maintenance.
 
 `GRADLAB_DSTACK_EXECUTABLE` selects a reviewed absolute coordinator CLI. Explicit
 backend constructor arguments take precedence; otherwise the default is `dstack`.
+
+## Direct R2 workers
+
+The operator uses a reviewed training profile with no delegated Vault worker
+session configured. The explicitly selected
+`direct-r2` mode delegates storage access at shared submission, after the
+immutable member manifests have been staged. The Mac runs a trusted issuer
+through the shared Vault proxy. Each member receives a separate 24-hour R2
+grant through its encrypted dstack secret reference. The supervisor uses it
+through the HTTPS S3 endpoint and strips storage credentials from the learner
+environment. Shared goal catalog projection stays with the operator.
+
+Set `GRADLAB_DIRECT_R2_ISSUER_COMMAND` to a reviewed JSON argv array beginning
+with an absolute executable. The issuer consumes a single JSON request on a
+private pipe and returns its grant on a private pipe. The reference adapter is
+`python -m gradlab.direct_r2_issuer --config PATH`. The owner-only policy file
+contains `account_id` and `buckets`. The latter maps `control`, `evaluation`
+and `models` to `name`, `parent_access_key_id` and `key_prefix`. A nonempty
+`key_prefix` ends with `/`. Review the account and all three parent IDs. The
+issuer needs a scoped Agent Vault binding on the existing Mac proxy for only
+`POST /client/v4/accounts/<account>/r2/temp-access-credentials`. Its provisioned
+Cloudflare token stays in Vault. Treat the response as a credential. Never
+invoke the issuer against a terminal or save its response.
+
+The batch removes each coordinator secret once the task has released. After
+manual cancellation of the batch observer, or when terminal receipt reconciliation
+is needed, run `gradlab experiment retire-direct-r2 --run RUN_ID` using the
+reviewed operator route after the shared task becomes terminal. This operation
+is safe to repeat and queues catalog projection when needed. Cloudflare enforces
+the 24-hour expiry even if a copy of the temporary credential survives cleanup.

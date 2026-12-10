@@ -382,6 +382,7 @@ def render_task_config(request: TaskRequest) -> dict[str, Any]:
 def render_shared_task_config(
     requests: Sequence[TaskRequest], *, policy: SharedTraining
 ) -> dict[str, Any]:
+    from gradlab.direct_r2_access import CAPABILITY, MODE as DIRECT_R2
     from gradlab.training_vault import MODE, MARKERS
 
     if not requests:
@@ -414,22 +415,29 @@ def render_shared_task_config(
             or re.fullmatch(r"[a-f0-9]{64}", request.shared_manifest_sha256 or "") is None
         ):
             raise ValueError("Shared training requires one local GPU, pinned image and compatible mounts")
-        proxy_ref = request.secret_bindings.get("HTTPS_PROXY", "")
-        if (
-            request.plain_env.get(MODE) != "agent-vault"
-            or request.secret_bindings != {"HTTP_PROXY": proxy_ref, "HTTPS_PROXY": proxy_ref}
-            or re.fullmatch(r"GRADLAB_VAULT_SESSION_[A-F0-9]{32}", proxy_ref) is None
-        ):
+        mode = request.plain_env.get(MODE)
+        if mode == DIRECT_R2:
+            session_ref = request.secret_bindings.get(CAPABILITY, "")
+            expected_bindings = {CAPABILITY: session_ref}
+            ref_pattern = r"GRADLAB_DIRECT_R2_[A-F0-9]{16}"
+        elif mode == "agent-vault":
+            session_ref = request.secret_bindings.get("HTTPS_PROXY", "")
+            expected_bindings = {"HTTP_PROXY": session_ref, "HTTPS_PROXY": session_ref}
+            ref_pattern = r"GRADLAB_VAULT_SESSION_[A-F0-9]{32}"
+        else:
+            raise ValueError("Unsupported shared training credential mode")
+        if (mode != first.plain_env.get(MODE) or request.secret_bindings != expected_bindings
+                or re.fullmatch(ref_pattern, session_ref) is None):
             raise ValueError("Shared training requires a separate brokered session for every Attempt")
         variable = f"{MEMBER_SECRET_PREFIX}{index}"
-        bindings.append(f"{variable}=${{{{ secrets.{proxy_ref} }}}}")
+        bindings.append(f"{variable}=${{{{ secrets.{session_ref} }}}}")
         members.append({
             "run_id": request.run_id,
             "manifest_uri": request.manifest_uri,
             "manifest_sha256": request.shared_manifest_sha256,
             "environment": dict(request.plain_env),
             "service_environment": sorted(set(request.secret_env) - set(MARKERS)),
-            "session_ref": proxy_ref,
+            "session_ref": session_ref,
         })
     if len({member["session_ref"] for member in members}) != len(members):
         raise ValueError("Shared training session references must be distinct")
@@ -527,7 +535,8 @@ class DstackBackend:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=False,
-            env=self.environment,
+            env={name: value for name, value in self.environment.items()
+                 if re.fullmatch(r"GRADLAB_DIRECT_R2_[A-F0-9]{16}", name) is None},
             timeout=timeout,
         )
         if result.returncode != 0:
@@ -655,12 +664,47 @@ class DstackBackend:
 
     def submit_shared(self, requests: Sequence[TaskRequest], *, policy: SharedTraining) -> DstackTask:
         config = render_shared_task_config(requests, policy=policy)
+        from gradlab.direct_r2_access import CAPABILITY
         from gradlab.training_vault import MARKERS
 
-        self.sync_project_secrets(tuple(
-            name for request in requests for name in request.secret_env if name not in MARKERS
-        ))
+        direct_refs = tuple(request.secret_bindings[CAPABILITY] for request in requests
+                            if CAPABILITY in request.secret_bindings)
+        names = tuple(name for request in requests for name in request.secret_env if name not in MARKERS)
+        try:
+            self.sync_project_secrets((*names, *direct_refs))
+        except Exception as exc:
+            for name in direct_refs:
+                try:
+                    self.remove_direct_r2_secret(name)
+                except RuntimeError:
+                    exc.add_note(f"Check whether coordinator secret {name} needs removal before any recovery")
+            raise
         return self._apply_task(config)
+
+    def remove_direct_r2_secret(self, name: str) -> None:
+        if re.fullmatch(r"GRADLAB_DIRECT_R2_[A-F0-9]{16}", name) is None:
+            raise ValueError("Invalid direct R2 secret reference")
+        endpoint = f"{self.server_url}/api/project/{self.project}/secrets/"
+        headers = {"Authorization": f"Bearer {self.environment['DSTACK_TOKEN']}",
+                   "Content-Type": "application/json", "X-API-VERSION": DSTACK_VERSION}
+
+        def listed() -> bool:
+            request = urllib.request.Request(endpoint + "list", data=b"{}", headers=headers, method="POST")
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return any(item["name"] == name for item in json.load(response))
+
+        try:
+            if listed():
+                request = urllib.request.Request(
+                    endpoint + "delete", data=json.dumps({"secrets_names": [name]}).encode(),
+                    headers=headers, method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=30):
+                    pass
+                if listed():
+                    raise ValueError("Direct R2 secret is still present")
+        except (OSError, KeyError, TypeError, ValueError):
+            raise RuntimeError("Direct R2 coordinator secret removal could not be verified") from None
 
     def _apply_task(self, config: dict[str, Any]) -> DstackTask:
         self._command(

@@ -116,9 +116,11 @@ class RunAuthority:
         *,
         clock: Clock | None = None,
         bucket_factory: Callable[[BucketConfig], R2Bucket] = R2Bucket,
+        scoped_run_id: str | None = None,
     ):
         self.storage = storage
         self.clock = clock or SystemClock()
+        self.scoped_run_id = scoped_run_id
         self.control = bucket_factory(storage.control)
         self.evaluation = bucket_factory(storage.evaluation)
         self.models = bucket_factory(storage.models)
@@ -279,9 +281,18 @@ class RunAuthority:
             raise ValueError("recipe document read-back verification failed")
         return digest
 
+    def scoped_recipe_document_key(self, run_id: str, recipe_sha256: str) -> str:
+        name = self.recipe_document_key(recipe_sha256).rsplit("/", 1)[-1]
+        return f"{self.run_prefix(run_id)}/recipes/{name}"
+
+    def _active_recipe_document_key(self, recipe_sha256: str) -> str:
+        if self.scoped_run_id is not None:
+            return self.scoped_recipe_document_key(self.scoped_run_id, recipe_sha256)
+        return self.recipe_document_key(recipe_sha256)
+
     def recipe_document(self, recipe_sha256: str) -> dict[str, Any]:
         digest = str(recipe_sha256 or "").strip().lower()
-        payload = self.control.get_bytes(self.recipe_document_key(digest))
+        payload = self.control.get_bytes(self._active_recipe_document_key(digest))
         if len(payload) > MAX_RECIPE_DOCUMENT_BYTES:
             raise ValueError("stored recipe document exceeds the supported size")
         if hashlib.sha256(payload).hexdigest() != digest:
@@ -298,7 +309,7 @@ class RunAuthority:
         return validated
 
     def recipe_document_optional(self, recipe_sha256: str) -> dict[str, Any] | None:
-        key = self.recipe_document_key(recipe_sha256)
+        key = self._active_recipe_document_key(recipe_sha256)
         if self.control.get_json_optional(key) is None:
             return None
         return self.recipe_document(recipe_sha256)
@@ -459,6 +470,8 @@ class RunAuthority:
         *,
         event_id: str,
     ) -> bool:
+        if self.scoped_run_id is not None:
+            return False
         outcome: dict[str, Any] = {}
 
         def project() -> None:
