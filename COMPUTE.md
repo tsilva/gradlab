@@ -52,7 +52,16 @@ continues. Launch without `--follow` to submit asynchronously. Use
 
 When the coordinator declares `ssh_tunnel`, GradLab reuses an existing local
 endpoint or opens a temporary tunnel for the command. It closes only the
-tunnel it created.
+tunnel it created. A destination that multiplexes over an existing SSH master
+hands the forward to that master; GradLab cancels exactly that forward on exit.
+
+When `operator.toml` declares `[mlflow] ssh_tunnel`, operator commands first
+try `MLFLOW_TRACKING_URI` directly. If the service is unreachable, the first
+MLflow connection opens a process-scoped SSH forward through the listed
+destinations, and only connections to the URI's exact host and port use it.
+The URI, its TLS verification, and Run manifests are unchanged; the forward
+closes when the command exits. Training workers never use this route.
+`operator-preflight` reports the result under `tracking.connection`.
 
 ### Architecture
 

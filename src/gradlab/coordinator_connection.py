@@ -39,6 +39,28 @@ class CoordinatorConnectionReport:
         }
 
 
+def wait_for_forward(
+    process: subprocess.Popen[str],
+    *,
+    probe: Callable[[], bool],
+    monotonic: Callable[[], float],
+    sleep: Callable[[float], None],
+    timeout: float,
+    poll_seconds: float,
+) -> bool:
+    """Wait for an SSH forward; a clean client exit may mean a master now holds it."""
+    deadline = monotonic() + timeout
+    while True:
+        if probe():
+            return True
+        returncode = process.poll()
+        if returncode is not None:
+            return returncode == 0 and probe()
+        if monotonic() >= deadline:
+            return False
+        sleep(poll_seconds)
+
+
 def _tcp_reachable(host: str, port: int, timeout: float) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -55,6 +77,7 @@ class CoordinatorConnectionManager:
         executable_lookup: Callable[[str], str | None] = shutil.which,
         tcp_probe: Callable[[str, int, float], bool] = _tcp_reachable,
         process_factory: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
+        command_runner: Callable[..., Any] = subprocess.run,
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         startup_timeout: float = TUNNEL_STARTUP_TIMEOUT_SECONDS,
@@ -64,11 +87,13 @@ class CoordinatorConnectionManager:
         self._executable_lookup = executable_lookup
         self._tcp_probe = tcp_probe
         self._process_factory = process_factory
+        self._command_runner = command_runner
         self._monotonic = monotonic
         self._sleep = sleep
         self._startup_timeout = float(startup_timeout)
         self._poll_seconds = float(poll_seconds)
         self._owned: dict[str, subprocess.Popen[str]] = {}
+        self._forwards: dict[str, tuple[str, str, str]] = {}
         self._lock = threading.RLock()
 
     @staticmethod
@@ -112,10 +137,55 @@ class CoordinatorConnectionManager:
             "-o",
             "ServerAliveCountMax=3",
             "-L",
-            f"{local_host}:{local_port}:{tunnel.remote_host}:{tunnel.remote_port}",
+            CoordinatorConnectionManager._forward_spec(
+                local_host=local_host, local_port=local_port, tunnel=tunnel,
+            ),
             "--",
             destination,
         ]
+
+    @staticmethod
+    def _forward_spec(*, local_host: str, local_port: int, tunnel: SshTunnelProfile) -> str:
+        return f"{local_host}:{local_port}:{tunnel.remote_host}:{tunnel.remote_port}"
+
+    @staticmethod
+    def release_forward(
+        command_runner: Callable[..., Any],
+        *,
+        ssh_executable: str,
+        destination: str,
+        spec: str,
+    ) -> None:
+        """Cancel a forward a multiplexing master may keep after its client exits.
+
+        OpenSSH masters retain forwards requested by mux clients. Without a
+        master the cancel request fails harmlessly.
+        """
+        try:
+            command_runner(
+                [ssh_executable, "-O", "cancel", "-L", spec, "--", destination],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=SSH_CONNECT_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def _release_owned(self, endpoint: str) -> None:
+        process = self._owned.pop(endpoint, None)
+        forward = self._forwards.pop(endpoint, None)
+        if process is not None:
+            self._stop_process(process)
+        if forward is not None:
+            executable, destination, spec = forward
+            self.release_forward(
+                self._command_runner,
+                ssh_executable=executable,
+                destination=destination,
+                spec=spec,
+            )
 
     @staticmethod
     def _process_detail(process: subprocess.Popen[str]) -> str:
@@ -143,13 +213,14 @@ class CoordinatorConnectionManager:
         host: str,
         port: int,
     ) -> bool:
-        deadline = self._monotonic() + self._startup_timeout
-        while True:
-            if self._tcp_probe(host, port, min(self._poll_seconds, 0.2)):
-                return True
-            if process.poll() is not None or self._monotonic() >= deadline:
-                return False
-            self._sleep(self._poll_seconds)
+        return wait_for_forward(
+            process,
+            probe=lambda: self._tcp_probe(host, port, min(self._poll_seconds, 0.2)),
+            monotonic=self._monotonic,
+            sleep=self._sleep,
+            timeout=self._startup_timeout,
+            poll_seconds=self._poll_seconds,
+        )
 
     def ensure(self, profile: DstackCoordinatorProfile) -> CoordinatorConnectionReport:
         host, port, endpoint = self._local_endpoint(profile)
@@ -167,19 +238,18 @@ class CoordinatorConnectionManager:
             )
         with self._lock:
             process = self._owned.get(endpoint)
-            if process is not None and process.poll() is not None:
-                self._owned.pop(endpoint, None)
-                process = None
+            if process is not None and process.poll() not in (None, 0):
+                self._release_owned(endpoint)
+            owned = endpoint in self._forwards
             if self._tcp_probe(host, port, 0.2):
                 return CoordinatorConnectionReport(
-                    mode="managed-ssh-tunnel" if process is not None else "existing",
+                    mode="managed-ssh-tunnel" if owned else "existing",
                     endpoint=endpoint,
                     coordinator_id=profile.coordinator_id,
-                    owned=process is not None,
+                    owned=owned,
                 )
-            if process is not None:
-                self._stop_process(process)
-                self._owned.pop(endpoint, None)
+            if owned:
+                self._release_owned(endpoint)
             executable = self._executable_lookup(self._ssh_executable)
             if executable is None:
                 raise CoordinatorConnectionError(
@@ -202,8 +272,17 @@ class CoordinatorConnectionManager:
                     text=True,
                 )
                 if self._wait_until_reachable(candidate, host=host, port=port):
-                    if candidate.poll() is None:
-                        self._owned[endpoint] = candidate
+                    returncode = candidate.poll()
+                    # A client that exits cleanly has handed the forward to its
+                    # SSH multiplexing master; the forward is still ours to cancel.
+                    if returncode in (None, 0):
+                        if returncode is None:
+                            self._owned[endpoint] = candidate
+                        self._forwards[endpoint] = (
+                            executable,
+                            destination,
+                            self._forward_spec(local_host=host, local_port=port, tunnel=tunnel),
+                        )
                         return CoordinatorConnectionReport(
                             mode="managed-ssh-tunnel",
                             endpoint=endpoint,
@@ -233,10 +312,8 @@ class CoordinatorConnectionManager:
 
     def close(self) -> None:
         with self._lock:
-            processes = list(self._owned.values())
-            self._owned.clear()
-        for process in processes:
-            self._stop_process(process)
+            for endpoint in {*self._owned, *self._forwards}:
+                self._release_owned(endpoint)
 
 
 _CONNECTION_MANAGER = CoordinatorConnectionManager()

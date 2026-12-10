@@ -307,6 +307,18 @@ def _ensure_coordinator_connection(
         raise OperatorConfigurationError(f"dstack connection failed: {exc}") from exc
 
 
+def _mlflow_connection_manifest(environment_report: Any) -> dict[str, Any]:
+    if getattr(environment_report, "mlflow_tunnel", None) is None:
+        return {"mode": "direct"}
+    from gradlab.mlflow_route import mlflow_route_report
+
+    report = mlflow_route_report()
+    return {
+        "mode": report.mode,
+        **({"destination": report.destination} if report.destination else {}),
+    }
+
+
 def _operator_preflight(
     root: Path,
     *,
@@ -448,7 +460,8 @@ def _operator_preflight(
         },
         "tracking": {
             **selected_tracking,
-            **({"auth_mode": mlflow_auth_mode(selected_tracking)}
+            **({"auth_mode": mlflow_auth_mode(selected_tracking),
+                "connection": _mlflow_connection_manifest(environment_report)}
                if selected_tracking["backend"] == "mlflow" and selected_tracking["delivery"] == "online"
                else {}),
         },

@@ -101,6 +101,7 @@ class OperatorEnvironmentReport:
     loaded_sources: Mapping[str, str]
     unavailable_sources: Mapping[str, str]
     dstack: DstackOperatorConfig | None = None
+    mlflow_tunnel: SshTunnelProfile | None = None
 
     def source_for(self, name: str, environment: Mapping[str, str]) -> str:
         if name in self.loaded_sources:
@@ -315,6 +316,19 @@ def _ssh_tunnel_profile(value: object, *, label: str) -> SshTunnelProfile | None
         remote_host=remote_host,
         remote_port=remote_port,
     )
+
+
+def _mlflow_tunnel_profile(document: Mapping[str, Any]) -> SshTunnelProfile | None:
+    raw = document.get("mlflow") or {}
+    if not isinstance(raw, Mapping):
+        raise OperatorConfigurationError("operator config [mlflow] must be a mapping")
+    extra = set(raw) - {"ssh_tunnel"}
+    if extra:
+        raise OperatorConfigurationError(
+            "operator config [mlflow] has unknown keys: "
+            + ", ".join(sorted(str(key) for key in extra))
+        )
+    return _ssh_tunnel_profile(raw.get("ssh_tunnel"), label="operator config mlflow.ssh_tunnel")
 
 
 def _dstack_operator_config(document: Mapping[str, Any]) -> DstackOperatorConfig | None:
@@ -571,7 +585,9 @@ def load_operator_environment(
         )
     _require_not_writable_by_others(path, label="operator config")
     document = _read_toml(path, label="operator config")
-    allowed_top_level = {"schema_version", "environment", "keychain", "modal", "dstack", "infisical"}
+    allowed_top_level = {
+        "schema_version", "environment", "keychain", "modal", "dstack", "infisical", "mlflow",
+    }
     extra = set(document) - allowed_top_level
     if extra:
         raise OperatorConfigurationError(
@@ -676,12 +692,19 @@ def load_operator_environment(
             loaded_sources=loaded_sources,
             requested_names=selected_names,
         )
+    mlflow_tunnel = _mlflow_tunnel_profile(document)
+    tracking_uri = str(values.get("MLFLOW_TRACKING_URI") or "").strip()
+    if mlflow_tunnel is not None and tracking_uri and not vault_mode and environment is None:
+        from gradlab.mlflow_route import configure_mlflow_route
+
+        configure_mlflow_route(tracking_uri, mlflow_tunnel)
     return OperatorEnvironmentReport(
         config_path=path,
         config_present=True,
         loaded_sources=loaded_sources,
         unavailable_sources=unavailable_sources,
         dstack=_dstack_operator_config(document),
+        mlflow_tunnel=mlflow_tunnel,
     )
 
 

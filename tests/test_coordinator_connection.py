@@ -45,6 +45,10 @@ class FakeProcess:
         return self.returncode
 
 
+def _no_cancel(command, **_kwargs):
+    raise AssertionError(f"unexpected forward cancel: {command}")
+
+
 def _profile(*, tunnel: bool = True) -> DstackCoordinatorProfile:
     return DstackCoordinatorProfile(
         coordinator_id="b3",
@@ -67,6 +71,7 @@ def test_direct_coordinator_needs_no_ssh_transport() -> None:
     probe = mock.Mock()
     process_factory = mock.Mock()
     manager = CoordinatorConnectionManager(
+        command_runner=_no_cancel,
         tcp_probe=probe,
         process_factory=process_factory,
     )
@@ -82,6 +87,7 @@ def test_direct_coordinator_needs_no_ssh_transport() -> None:
 def test_existing_tunnel_is_reused_and_never_owned() -> None:
     process_factory = mock.Mock()
     manager = CoordinatorConnectionManager(
+        command_runner=_no_cancel,
         tcp_probe=lambda _host, _port, _timeout: True,
         process_factory=process_factory,
     )
@@ -103,10 +109,12 @@ def test_managed_tunnel_uses_safe_ssh_options_and_is_closed() -> None:
         calls.append(command)
         return process
 
+    cancels: list[Sequence[str]] = []
     manager = CoordinatorConnectionManager(
         executable_lookup=lambda _name: "/usr/bin/ssh",
         tcp_probe=lambda _host, _port, _timeout: next(probes),
         process_factory=start,
+        command_runner=lambda command, **_kwargs: cancels.append(command),
     )
 
     report = manager.ensure(_profile())
@@ -114,6 +122,10 @@ def test_managed_tunnel_uses_safe_ssh_options_and_is_closed() -> None:
 
     assert report.mode == "managed-ssh-tunnel"
     assert report.owned is True
+    assert cancels == [[
+        "/usr/bin/ssh", "-O", "cancel", "-L", "127.0.0.1:3000:127.0.0.1:3000",
+        "--", "operator@gpu.local",
+    ]]
     assert calls == [
         [
             "/usr/bin/ssh",
@@ -149,10 +161,12 @@ def test_tunnel_falls_back_to_next_destination() -> None:
         calls.append(command)
         return next(processes)
 
+    cancels: list[Sequence[str]] = []
     manager = CoordinatorConnectionManager(
         executable_lookup=lambda _name: "/usr/bin/ssh",
         tcp_probe=lambda _host, _port, _timeout: next(probes),
         process_factory=start,
+        command_runner=lambda command, **_kwargs: cancels.append(command),
     )
 
     report = manager.ensure(_profile())
@@ -161,6 +175,7 @@ def test_tunnel_falls_back_to_next_destination() -> None:
     assert report.mode == "managed-ssh-tunnel"
     assert calls[0][-1] == "operator@gpu.local"
     assert calls[1][-1] == "operator@gpu.fallback"
+    assert [command[-1] for command in cancels] == ["operator@gpu.fallback"]
     assert second.terminated is True
 
 
@@ -175,6 +190,7 @@ def test_tunnel_failure_reports_every_destination() -> None:
         executable_lookup=lambda _name: "/usr/bin/ssh",
         tcp_probe=lambda _host, _port, _timeout: False,
         process_factory=lambda _command, **_kwargs: next(processes),
+        command_runner=_no_cancel,
     )
 
     with pytest.raises(CoordinatorConnectionError) as captured:
@@ -213,6 +229,7 @@ def test_tunnel_process_timeout_is_force_killed() -> None:
         executable_lookup=lambda _name: "/usr/bin/ssh",
         tcp_probe=mock.Mock(side_effect=(False, True)),
         process_factory=lambda _command, **_kwargs: process,
+        command_runner=lambda _command, **_kwargs: None,
     )
 
     manager.ensure(_profile())
@@ -220,3 +237,41 @@ def test_tunnel_process_timeout_is_force_killed() -> None:
 
     assert process.terminated is True
     assert process.killed is True
+
+
+def test_forward_handed_to_multiplexing_master_is_owned_and_cancelled() -> None:
+    probes = iter((False, True, True))
+    delegated = FakeProcess(returncode=0)
+    cancels: list[Sequence[str]] = []
+    manager = CoordinatorConnectionManager(
+        executable_lookup=lambda _name: "/usr/bin/ssh",
+        tcp_probe=lambda _host, _port, _timeout: next(probes),
+        process_factory=lambda _command, **_kwargs: delegated,
+        command_runner=lambda command, **_kwargs: cancels.append(command),
+    )
+
+    report = manager.ensure(_profile())
+    again = manager.ensure(_profile())
+    manager.close()
+
+    assert (report.mode, report.owned) == ("managed-ssh-tunnel", True)
+    assert (again.mode, again.owned) == ("managed-ssh-tunnel", True)
+    assert cancels == [[
+        "/usr/bin/ssh", "-O", "cancel", "-L", "127.0.0.1:3000:127.0.0.1:3000",
+        "--", "operator@gpu.local",
+    ]]
+
+
+def test_failed_client_beside_foreign_listener_is_existing_and_not_cancelled() -> None:
+    probes = iter((False, True))
+    manager = CoordinatorConnectionManager(
+        executable_lookup=lambda _name: "/usr/bin/ssh",
+        tcp_probe=lambda _host, _port, _timeout: next(probes),
+        process_factory=lambda _command, **_kwargs: FakeProcess(returncode=255),
+        command_runner=_no_cancel,
+    )
+
+    report = manager.ensure(_profile())
+    manager.close()
+
+    assert (report.mode, report.owned) == ("existing", False)

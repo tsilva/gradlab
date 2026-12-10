@@ -27,6 +27,13 @@ GRADLAB_MODELS_R2_ENDPOINT_URL = "https://<account-id>.r2.cloudflarestorage.com"
 GRADLAB_MODELS_R2_REGION = "auto"
 GRADLAB_MODELS_R2_PUBLIC_BASE_URL = "https://<public-bucket-id>.r2.dev"
 
+# Optional: reach a private MLflow service the operator machine cannot route to.
+# Operator commands first try MLFLOW_TRACKING_URI directly; if it is unreachable
+# they open a process-scoped SSH forward to remote_host:remote_port as seen from
+# the destination. The tracking URI and TLS verification are unchanged.
+# [mlflow]
+# ssh_tunnel = { destinations = ["<ssh-destination>"], remote_host = "<private-mlflow-host>", remote_port = 443 }
+
 # Coordinator metadata is explicit so each fleet has exactly one control plane.
 # The selected coordinator token is resolved lazily from its Infisical reference.
 # Optional ssh_tunnel metadata lets the CLI reach a loopback-only coordinator
