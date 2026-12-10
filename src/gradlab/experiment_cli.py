@@ -2546,7 +2546,7 @@ def _manifest_only_submission(
 def cmd_submit_shared(args: argparse.Namespace) -> int:
     from gradlab.dstack_backend import render_shared_task_config
     from gradlab.dstack_backend import SharedTraining, validate_allocation_id
-    from gradlab.direct_r2_access import check_duration, issue, issuer_command, secret_ref
+    from gradlab.direct_r2_access import DELIVERY_MARGIN_SECONDS, check_duration, issue, issuer_command, secret_ref
     from gradlab.training_vault import selected
 
     allocation = validate_allocation_id(args.allocation)
@@ -2629,7 +2629,14 @@ def cmd_submit_shared(args: argparse.Namespace) -> int:
         for manifest in manifests:
             backend.environment[secret_ref(manifest.attempt_id)] = issue(manifest, storage, task_duration)
     task = backend.submit_shared(requests, policy=policy)
-    print(json.dumps({"allocation": task.name, "status": task.status, "runs": run_ids}))
+    receipt = {"allocation": task.name, "status": task.status, "runs": run_ids}
+    if direct_r2:
+        receipt["observation"] = {
+            "coordinator_id": first_binding.coordinator_id,
+            "project": first_binding.project,
+            "not_after": int(time.time()) + task_duration + DELIVERY_MARGIN_SECONDS,
+        }
+    print(json.dumps(receipt))
     return 0
 
 
@@ -2641,6 +2648,8 @@ def cmd_retire_direct_r2(args: argparse.Namespace) -> int:
     run_id = _require_run_id(args.run_id)
     state = authority.semantic_state(run_id)
     attempt = _latest_attempt(state)
+    if args.attempt is not None and attempt.get("attempt_id") != args.attempt:
+        raise ValueError("The latest Attempt differs from the requested cleanup scope")
     ref = secret_ref(str(attempt["attempt_id"]))
     if attempt["compute"].get("direct_r2") != {"secret_ref": ref}:
         raise ValueError("Run has no direct R2 worker credential reference")
@@ -3136,6 +3145,7 @@ def build_parser() -> argparse.ArgumentParser:
     shared.set_defaults(func=cmd_submit_shared)
     retire = commands.add_parser("retire-direct-r2", help="Remove a terminal worker's temporary credential grant.")
     retire.add_argument("--run", dest="run_id", required=True)
+    retire.add_argument("--attempt", help="Ensure the cleanup applies to the expected Attempt.")
     retire.set_defaults(func=cmd_retire_direct_r2)
 
     operator_preflight = commands.add_parser(

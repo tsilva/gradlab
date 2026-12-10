@@ -120,3 +120,31 @@ is needed, run `gradlab experiment retire-direct-r2 --run RUN_ID` using the
 reviewed operator route after the shared task becomes terminal. This operation
 is safe to repeat and queues catalog projection when needed. Cloudflare enforces
 the 24-hour expiry even if a copy of the temporary credential survives cleanup.
+
+### Direct R2 batch observation
+
+Set `status_access: direct-r2` on a new bounded shared batch that already uses
+`worker_access: direct-r2`. Configure these nonsecret JSON argv prefixes in the
+queue worker's launch environment. Each begins with an absolute executable.
+
+| Environment setting | Reviewed Runbox profile and command |
+| --- | --- |
+| `GRADLAB_EXPERIMENT_COMMAND` | `training-direct-r2` runs `gradlab-training-direct-r2` for admission and final verification. Use the existing operator bundle on the shared Mac proxy without `session.worker`. |
+| `GRADLAB_DIRECT_R2_ISSUER_COMMAND` | `direct-r2-issuer` runs `gradlab-direct-r2-issuer` through the existing exact Cloudflare mint route. The queue appends `--observer-only` and the issuer rejects worker requests in that mode. The operator profile points to the same issuer through its approved launcher or pinned argv. |
+| `GRADLAB_ALLOCATION_STATUS_COMMAND` | `training-allocation-read` runs `gradlab-allocation-status`. Its Vault bundle may POST only to the pinned coordinator's `/api/project/<project>/runs/get` path. Pin the operator config and the status client. |
+
+The issuer derives the object scope from the admitted Run and Attempt and mints
+one short-lived read-only grant per observer. Its scope is the private control
+bucket's `runs/<run-id>/writer-lease.json` and
+`runs/<run-id>/attempts/<attempt-id>/terminal.json`. The queue keeps the grant
+in memory and reads those objects directly. A restarted queue can recover the
+recorded admission and mint a replacement within its original expiry bound.
+Cloudflare enforces expiry. Keep capability values out of the operator config,
+queue, process environment, logs and argument lists.
+
+A fresh writer lease avoids a coordinator probe. The queue shares dstack probes
+across members and backs off when status is unavailable. A terminal receipt
+still needs verified allocation release before the queue runs the usual
+per-Attempt final checks and removes coordinator copies of worker grants.
+Existing batch intents without `status_access: direct-r2` keep their original
+observation path.

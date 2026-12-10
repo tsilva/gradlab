@@ -1,4 +1,4 @@
-"""Finite R2 credentials delivered only to an admitted training supervisor."""
+"""Finite R2 grants for training supervisors and read-only batch observers."""
 
 from __future__ import annotations
 
@@ -28,22 +28,40 @@ def secret_ref(attempt_id: str) -> str:
     return "GRADLAB_DIRECT_R2_" + attempt_id.removeprefix("attempt-").upper()
 
 
+def observer_keys(run_id: str, attempt_id: str) -> tuple[str, str]:
+    secret_ref(attempt_id)
+    if not re.fullmatch(r"gradlab-[a-f0-9]{32}", run_id):
+        raise ValueError("Invalid direct R2 Run identity")
+    return (
+        f"runs/{run_id}/writer-lease.json",
+        f"runs/{run_id}/attempts/{attempt_id}/terminal.json",
+    )
+
+
 def check_duration(duration: int | None) -> None:
     if duration is None or duration < 1 or duration + DELIVERY_MARGIN_SECONDS >= TTL_SECONDS:
         raise ValueError("Direct R2 requires a finite task duration below 24 hours with delivery margin")
 
 
-def _validate(payload: str, *, run_id: str, attempt_id: str, duration: int = 0) -> dict:
+def _validate(payload: str, *, run_id: str, attempt_id: str, duration: int = 0,
+              observer_ttl: int | None = None) -> dict:
     try:
         grant = json.loads(payload)
-        if set(grant) != {"run_id", "attempt_id", "expires_at", "credentials"}:
+        fields = {"run_id", "attempt_id", "expires_at", "credentials"}
+        if observer_ttl is not None:
+            fields.add("bucket_uri")
+        if set(grant) != fields:
             raise ValueError
         if (grant["run_id"], grant["attempt_id"]) != (run_id, attempt_id):
             raise ValueError
         remaining = (datetime.fromisoformat(grant["expires_at"]) - datetime.now(timezone.utc)).total_seconds()
-        if not duration < remaining <= TTL_SECONDS:
+        if not duration < remaining <= (observer_ttl or TTL_SECONDS):
             raise ValueError
-        if set(grant["credentials"]) != set(ROLES):
+        if observer_ttl is not None and not re.fullmatch(
+            r"s3://[a-z0-9][a-z0-9-]{1,61}[a-z0-9](?:/[a-zA-Z0-9_-]+)*", grant["bucket_uri"]
+        ):
+            raise ValueError
+        if set(grant["credentials"]) != (set(ROLES) if observer_ttl is None else {"observer"}):
             raise ValueError
         for value in grant["credentials"].values():
             if set(value) != _FIELDS or any(
@@ -72,7 +90,6 @@ def issuer_command() -> list[str]:
 
 def issue(manifest, storage, duration: int) -> str:
     check_duration(duration)
-    command = issuer_command()
     from gradlab.r2_store import R2Bucket
 
     run_prefix = f"runs/{manifest.run_id}/"
@@ -94,6 +111,23 @@ def issue(manifest, storage, duration: int) -> str:
         "ttl_seconds": TTL_SECONDS,
         "scopes": scopes,
     }
+    grant = _validate(_request_grant(request), run_id=manifest.run_id,
+                      attempt_id=manifest.attempt_id, duration=duration + DELIVERY_MARGIN_SECONDS)
+    return json.dumps(grant, separators=(",", ":"))
+
+
+def issue_observer(run_id: str, attempt_id: str, ttl: int) -> dict:
+    observer_keys(run_id, attempt_id)
+    if type(ttl) is not int or not 1 <= ttl <= TTL_SECONDS:
+        raise ValueError("Invalid direct R2 observer lifetime")
+    request = {"purpose": "observe", "run_id": run_id, "attempt_id": attempt_id, "ttl_seconds": ttl}
+    return _validate(_request_grant(request), run_id=run_id, attempt_id=attempt_id, observer_ttl=ttl)
+
+
+def _request_grant(request: dict) -> str:
+    command = issuer_command()
+    if request.get("purpose") == "observe":
+        command = [*command, "--observer-only"]
     try:
         result = subprocess.run(
             command, input=json.dumps(request), text=True, capture_output=True, timeout=60,
@@ -103,9 +137,7 @@ def issue(manifest, storage, duration: int) -> str:
         raise RuntimeError("Direct R2 issuer unavailable; private diagnostics withheld") from None
     if result.returncode or len(result.stdout) > 65536:
         raise RuntimeError("Direct R2 issuer did not issue a valid grant; private diagnostics withheld")
-    grant = _validate(result.stdout, run_id=manifest.run_id, attempt_id=manifest.attempt_id,
-                      duration=duration + DELIVERY_MARGIN_SECONDS)
-    return json.dumps(grant, separators=(",", ":"))
+    return result.stdout
 
 
 def activate(payload: str, *, run_id: str, attempt_id: str, environment: dict[str, str]) -> None:

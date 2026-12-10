@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 
+from gradlab import batch_observation
 from gradlab.clock import parse_utc_datetime
 from gradlab.dstack_backend import SharedTraining, allocation_id
 
@@ -34,6 +35,8 @@ TYPE = "experiment-batch"
 VERSION = 1
 RUN = re.compile(r"gradlab-[0-9a-f]{32}\Z")
 SHARED_OBSERVATION_FAILURE_LIMIT = 3
+ALLOCATION_PROBE_COMMAND = "GRADLAB_ALLOCATION_STATUS_COMMAND"
+DIRECT_POLL_SECONDS = 30
 
 
 def _write(path: Path, value: dict) -> None:
@@ -74,10 +77,13 @@ def _duration_arguments(intent: dict) -> list[str]:
     return ["--max-duration", str(duration)] if duration is not None else []
 
 
-def _command(payload: dict, arguments: list[str], *, follow: bool = False) -> list[str]:
+def _command(payload: dict, arguments: list[str], *, follow: bool = False,
+             allocation_read: bool = False) -> list[str]:
     # A caller may explicitly supply a nonsecret argv executor. Never discover
     # launchers from checkout metadata or place capabilities in this vector.
-    field = "GRADLAB_FOLLOW_COMMAND" if follow else "GRADLAB_EXPERIMENT_COMMAND"
+    field = ALLOCATION_PROBE_COMMAND if allocation_read else (
+        "GRADLAB_FOLLOW_COMMAND" if follow else "GRADLAB_EXPERIMENT_COMMAND"
+    )
     if field in os.environ:
         raw = os.environ[field]
         if len(raw.encode()) > 65536:
@@ -92,14 +98,17 @@ def _command(payload: dict, arguments: list[str], *, follow: bool = False) -> li
         ):
             raise ValueError("Invalid supplied experiment command")
         return [*prefix, *arguments]
+    if allocation_read:
+        raise ValueError("Direct observation requires an explicit reviewed allocation status command")
     prefix = ["experiment", "follow"] if follow else []
     return [sys.executable, "-m", "gradlab.main", *prefix, *arguments]
 
 
-def _call(payload: dict, arguments: list[str], output: Path) -> dict:
+def _call(payload: dict, arguments: list[str], output: Path, *, allocation_read: bool = False) -> dict:
     try:
         result = subprocess.run(
-            _command(payload, arguments),
+            _command(payload, arguments, allocation_read=True) if allocation_read
+            else _command(payload, arguments),
             cwd=payload["repo_root"],
             capture_output=True,
             text=True,
@@ -237,6 +246,11 @@ class ExperimentBatch:
             worker_access == "direct-r2" and "shared_training" not in p
         ):
             raise ValueError("Direct R2 worker access requires a shared batch")
+        status_access = p.get("status_access", "agent-vault")
+        if status_access not in {"agent-vault", "direct-r2"} or (
+            status_access == "direct-r2" and worker_access != "direct-r2"
+        ):
+            raise ValueError("Direct status access requires direct R2 worker access")
         keys = set()
         for intent in intents:
             if not isinstance(intent, dict) or not re.fullmatch(
@@ -301,6 +315,7 @@ class ExperimentBatch:
         }
         wait = HandlerResult(state="retry_wait", available_at=time.time() + 30)
         if job.get("cancel_requested"):
+            batch_observation.forget(p["queue_root"], job["job_id"])
             return HandlerResult(
                 state="canceled",
                 message="Future admissions canceled; admitted Runs retain their finite bounds",
@@ -529,6 +544,8 @@ class ExperimentBatch:
                 and receipt.get("allocation") == task
                 and receipt.get("runs") == [detail["run_id"] for detail in details]
             ):
+                if p.get("status_access") == "direct-r2" and not details[0].get("allocation_released"):
+                    return self._observe_shared_direct(p, job, work, rows, task, receipt)
                 return self._observe_shared(p, job, store, work, rows, task)
         if submission_path.exists() or any(
             detail.get("shared_submission_started")
@@ -545,6 +562,19 @@ class ExperimentBatch:
             previous = _observer(p, p["after_run"], work)
             if not previous or not previous.get("completed"):
                 return wait
+        if p.get("status_access") == "direct-r2":
+            from gradlab.direct_r2_access import issuer_command
+
+            try:
+                issuer_command()
+                _command(p, [], allocation_read=True)
+                if "GRADLAB_EXPERIMENT_COMMAND" not in os.environ:
+                    raise ValueError("An explicit operator command is required")
+                _command(p, [])
+            except (RuntimeError, ValueError):
+                return HandlerResult(
+                    state="blocked", message="Configure the reviewed direct R2 observation commands",
+                )
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=p["repo_root"], text=True).strip()
         dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=p["repo_root"], text=True).strip()
         if sha != p["source_sha"] or dirty:
@@ -610,6 +640,76 @@ class ExperimentBatch:
             ),
         )
 
+    def _observe_shared_direct(self, p, job, work, rows, task, receipt):
+        route = receipt.get("observation")
+        details = [dict(row["detail"]) for row in rows]
+        now = time.time()
+        if (not isinstance(route, dict) or type(route.get("not_after")) is not int
+                or not all(isinstance(route.get(key), str) and route[key]
+                           for key in ("coordinator_id", "project"))
+                or any(detail["dstack"].get(key) != route[key] for detail in details
+                       for key in ("coordinator_id", "project"))):
+            batch_observation.forget(p["queue_root"], job["job_id"])
+            return HandlerResult(state="blocked", message="The admitted allocation lacks a verified observation route")
+
+        probe = dict(details[0].get("allocation_probe") or {})
+        changed = False
+        for detail in details:
+            previous = detail.get("direct_observation")
+            if previous == "terminal-receipt":
+                continue
+            if detail.get("observation_retry_at", 0) > now:
+                continue
+            observed = batch_observation.observe(p["queue_root"], job["job_id"], detail["run_id"],
+                                                 detail["attempt_id"], route["not_after"])
+            failures = detail.get("direct_observation_failures", 0) + 1 if observed == "unavailable" else 0
+            detail.update(direct_observation=observed, observed_at=now,
+                          direct_observation_failures=failures,
+                          observation_retry_at=now + min(300, DIRECT_POLL_SECONDS * max(1, failures)))
+            changed |= previous != observed and observed != "live"
+
+        live = any(detail.get("direct_observation") == "live" for detail in details)
+        retry_probe = bool(probe.get("failures")) or not live
+        if (changed or retry_probe or probe.get("pending", False)) and now >= probe.get("next_at", 0):
+            arguments = ["--allocation", task, "--coordinator", route["coordinator_id"],
+                         "--project", route["project"]]
+            try:
+                status = _call(p, arguments, work / "allocation-status.json", allocation_read=True)
+            except (OSError, RuntimeError, ValueError):
+                status = {}
+            verified = (status.get("task") == task and status.get("coordinator_id") == route["coordinator_id"]
+                        and status.get("project") == route["project"] and type(status.get("terminal")) is bool)
+            failures = 0 if verified else probe.get("failures", 0) + 1
+            probe = {"next_at": now + (300 if not live else 60), "failures": failures}
+            if verified and status["terminal"]:
+                details[0]["allocation_released"] = True
+                batch_observation.forget(p["queue_root"], job["job_id"])
+        elif changed:
+            probe["pending"] = True
+        details[0]["allocation_probe"] = probe
+        released = details[0].get("allocation_released", False)
+        blocked = not released and (
+            probe.get("failures", 0) >= SHARED_OBSERVATION_FAILURE_LIMIT
+            or any(detail.get("direct_observation_failures", 0) >= SHARED_OBSERVATION_FAILURE_LIMIT
+                   for detail in details)
+            or now >= route["not_after"] + 300
+        )
+        if blocked:
+            batch_observation.forget(p["queue_root"], job["job_id"])
+            # An explicit queue retry gets a fresh bounded observation window,
+            # while the original submission and its Attempt IDs remain durable.
+            details[0]["allocation_probe"] = {"pending": True}
+            for detail in details:
+                detail.pop("observation_retry_at", None)
+                detail.pop("direct_observation_failures", None)
+        updates = tuple(SubjectUpdate("experiment-intent", row["subject_id"], "submitted", detail)
+                        for row, detail in zip(rows, details))
+        if blocked:
+            return HandlerResult(state="blocked", subjects=updates,
+                                 message="Shared allocation observation unavailable; retry the admitted allocation")
+        return HandlerResult(state="retry_wait", available_at=now if released else now + DIRECT_POLL_SECONDS,
+                             subjects=updates)
+
     def _observe_shared(self, p, job, store, work, rows, task):
         # Serialize short status sessions through the queue worker. Concurrent
         # followers can contend for the same managed transport, and one lost
@@ -631,13 +731,6 @@ class ExperimentBatch:
             dstack = status.get("dstack") or {}
             terminal = status.get("attempt_terminal") or {}
             completed = status.get("completed") is True
-            if (p.get("worker_access") == "direct-r2" and not detail.get("worker_credentials_retired")
-                    and status.get("shared_allocation") == task and dstack.get("terminal") is True):
-                result = _call(p, ["experiment", "retire-direct-r2", "--run", run],
-                               work / (run + ".worker-retirement.json"))
-                if result.get("run_id") != run or result.get("retired") is not True:
-                    raise RuntimeError("Direct R2 worker cleanup could not be verified")
-                detail["worker_credentials_retired"] = True
             observed = (
                 status.get("run_id") == run
                 and status.get("attempt_id") == detail["attempt_id"]
@@ -651,6 +744,18 @@ class ExperimentBatch:
                     and terminal.get("attempt_id") == detail["attempt_id"]
                 ))
             )
+            if (observed and p.get("worker_access") == "direct-r2"
+                    and not detail.get("worker_credentials_retired") and dstack.get("terminal") is True):
+                arguments = ["experiment", "retire-direct-r2", "--run", run]
+                if p.get("status_access") == "direct-r2":
+                    arguments += ["--attempt", detail["attempt_id"]]
+                try:
+                    result = _call(p, arguments, work / (run + ".worker-retirement.json"))
+                except (OSError, RuntimeError):
+                    result = {}
+                observed = result.get("run_id") == run and result.get("retired") is True
+                if observed:
+                    detail["worker_credentials_retired"] = True
             failures = 0 if observed else prior_failures + 1
             if failures:
                 detail["observation_failures"] = failures

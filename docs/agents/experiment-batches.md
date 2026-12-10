@@ -113,13 +113,19 @@ which can become true while sibling Runs drain or train. The usual
 `completed` and `wait --until terminal` still wait for dstack resource release.
 The allocation remains active until all member process trees are gone.
 
-After shared admission, the batch checks one Run at a time through the standard
-short-lived experiment command. A temporary access failure delays observation.
-Three consecutive unavailable observations for a Run block the batch for
-review and retain its admission evidence. After restoring access, retry the
-queue job to resume observation of the same allocation. Once the allocation
-has ended and the Attempt receipts are present, the queue records each outcome,
-including an individual cooperative cancellation with a complete drain.
+By default, the batch checks one Run at a time through the standard short-lived
+experiment command. For a new bounded shared batch with `worker_access: direct-r2`,
+set `status_access: direct-r2` to use the [direct observer](training-vault.md#direct-r2-batch-observation).
+The queue reads the writer lease and, when needed, the Attempt terminal receipt
+directly from R2. It backs off unavailable reads and checks dstack for the shared
+allocation when evidence changes or liveness is unavailable. Direct observation
+requires the dedicated issuer and allocation-reader commands.
+
+A temporary access failure delays observation. Repeated unavailable observations
+block the batch while retaining admission evidence. After restoring access, retry
+the queue job to resume observation of the same allocation. The queue checks
+release and terminal evidence before recording each outcome, including an
+individual cooperative cancellation with a complete drain.
 
 An uncertain admission requires read-only reconciliation of the allocation
 and its member manifests before any further admission. After verified task

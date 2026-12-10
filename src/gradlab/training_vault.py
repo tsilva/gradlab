@@ -63,11 +63,12 @@ def selected(values: Mapping[str, str] | None = None) -> bool:
     return True
 
 
-def validate_session(values: Mapping[str, str] | None = None) -> str:
+def validate_session(values: Mapping[str, str] | None = None, *, dstack_only: bool = False) -> str:
     values = os.environ if values is None else values
     if not selected(values):
         raise TrainingVaultError("An explicit native training Vault session is required")
-    for name, marker in MARKERS.items():
+    markers = {"DSTACK_TOKEN": MARKERS["DSTACK_TOKEN"]} if dstack_only else MARKERS
+    for name, marker in markers.items():
         if values.get(name) != marker:
             raise TrainingVaultError("Training Vault requires public placeholders; no credential fallback")
     if any(values.get(name) for name in (

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from gradlab.direct_r2_access import ROLES, TTL_SECONDS, secret_ref
+from gradlab.direct_r2_access import ROLES, TTL_SECONDS, observer_keys, secret_ref
 from gradlab.goal_catalog import goal_catalog_event_prefix
 
 _ACTIONS = {
@@ -40,23 +40,40 @@ def _read_config(path: Path) -> dict:
 def _mint(config: dict, request: dict, *, open_url=urllib.request.urlopen) -> dict:
     run_id = request["run_id"]
     attempt_id = request["attempt_id"]
-    secret_ref(attempt_id)
-    if (re.fullmatch(r"gradlab-[a-f0-9]{32}", run_id) is None
-            or request["ttl_seconds"] != TTL_SECONDS or set(request["scopes"]) != set(ROLES)):
-        raise ValueError("Invalid direct R2 grant request")
     if set(config) != {"account_id", "buckets"} or set(config["buckets"]) != set(ROLES):
         raise ValueError("Invalid direct R2 issuer policy")
     account = config["account_id"]
     if re.fullmatch(r"[a-f0-9]{32}", account) is None:
         raise ValueError("Invalid direct R2 account")
-    event_prefix = f"{goal_catalog_event_prefix(request['goal_slug'])}{run_id}/{attempt_id}/"
-    bodies = {}
+    buckets = {}
     for role, policy in config["buckets"].items():
         bucket, parent, base = (policy[name] for name in ("name", "parent_access_key_id", "key_prefix"))
         if (re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket) is None
                 or re.fullmatch(r"[a-f0-9]{32}", parent) is None
                 or re.fullmatch(r"(?:[a-zA-Z0-9_-]+/)*", base) is None):
             raise ValueError("Invalid direct R2 bucket policy")
+        buckets[role] = bucket, parent, base
+
+    ttl = request["ttl_seconds"]
+    if request.get("purpose") == "observe":
+        if (set(request) != {"purpose", "run_id", "attempt_id", "ttl_seconds"}
+                or type(ttl) is not int or not 1 <= ttl <= TTL_SECONDS):
+            raise ValueError("Invalid direct R2 observer request")
+        bucket, parent, base = buckets["control"]
+        objects = [base + key for key in observer_keys(run_id, attempt_id)]
+        return _issue(account, run_id, attempt_id, ttl, {"observer": {
+            "bucket": bucket, "parentAccessKeyId": parent, "ttlSeconds": ttl,
+            "objects": objects, "permission": "object-read-only",
+        }}, open_url) | {"bucket_uri": f"s3://{bucket}/{base}".rstrip("/")}
+
+    secret_ref(attempt_id)
+    if (set(request) != {"run_id", "attempt_id", "goal_slug", "ttl_seconds", "scopes"}
+            or re.fullmatch(r"gradlab-[a-f0-9]{32}", run_id) is None
+            or ttl != TTL_SECONDS or set(request["scopes"]) != set(ROLES)):
+        raise ValueError("Invalid direct R2 grant request")
+    event_prefix = f"{goal_catalog_event_prefix(request['goal_slug'])}{run_id}/{attempt_id}/"
+    bodies = {}
+    for role, (bucket, parent, base) in buckets.items():
         prefixes = [f"{base}runs/{run_id}/"]
         if role == "control":
             prefixes.extend((base + event_prefix, f"{base}expiring-metric-journals/{run_id}/"))
@@ -67,7 +84,11 @@ def _mint(config: dict, request: dict, *, open_url=urllib.request.urlopen) -> di
             "ttlSeconds": TTL_SECONDS, "actions": _ACTIONS[role],
         }
 
-    expiry = datetime.now(timezone.utc) + timedelta(seconds=TTL_SECONDS)
+    return _issue(account, run_id, attempt_id, ttl, bodies, open_url)
+
+
+def _issue(account, run_id, attempt_id, ttl, bodies, open_url):
+    expiry = datetime.now(timezone.utc) + timedelta(seconds=ttl)
     credentials = {}
     for role, body in bodies.items():
         outgoing = urllib.request.Request(
@@ -93,6 +114,7 @@ def _mint(config: dict, request: dict, *, open_url=urllib.request.urlopen) -> di
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--observer-only", action="store_true")
     args = parser.parse_args(argv)
     proxy_url = os.environ.get("HTTPS_PROXY", "")
     proxy = urlsplit(proxy_url)
@@ -105,7 +127,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.exit(1, "Direct R2 issuer requires the shared Mac Vault proxy and private pipes\n")
     try:
         opener = urllib.request.build_opener(_NoRedirect())
-        result = _mint(_read_config(args.config), json.loads(sys.stdin.read(65536)), open_url=opener.open)
+        request = json.loads(sys.stdin.read(65536))
+        if args.observer_only != (request.get("purpose") == "observe"):
+            raise ValueError("Direct R2 request does not match the reviewed command")
+        result = _mint(_read_config(args.config), request, open_url=opener.open)
     except Exception:
         parser.exit(1, "Direct R2 grant failed; private diagnostics withheld\n")
     json.dump(result, sys.stdout)
