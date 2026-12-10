@@ -8,7 +8,7 @@ updates:
       time: "08:00"
       timezone: Europe/Lisbon
     cooldown:
-      default-days: 7
+      default-days: 1
     groups:
       python-security-updates:
         applies-to: security-updates
@@ -24,5 +24,5 @@ updates:
       time: "08:00"
       timezone: Europe/Lisbon
     cooldown:
-      default-days: 7
+      default-days: 1
     open-pull-requests-limit: 5

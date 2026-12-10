@@ -124,7 +124,7 @@ jobs:
       - name: Build locked player assets
         if: github.event_name == 'pull_request' || steps.existing_image.outputs.digest == ''
         run: |
-          npm install --global pnpm@10.33.0 --ignore-scripts --min-release-age=10080
+          npm install --global pnpm@10.33.0 --ignore-scripts --min-release-age=1
           pnpm install --frozen-lockfile
           pnpm check:web
           pnpm build:web

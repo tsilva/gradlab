@@ -16,17 +16,7 @@ required-markers = [
 
 [options]
 exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
-exclude-newer-span = "P7D"
-
-[options.exclude-newer-package]
-mlflow-skinny = "2026-10-21T02:08:46Z"
-env-vizdoom-turbo = false
-env-gradoom-turbo-torch = false
-env-supermariobrosnes-turbo-emu = false
-mlflow = "2026-10-21T02:08:46Z"
-env-stableretro-turbo = false
-mlflow-tracing = "2026-10-21T02:08:46Z"
-env-breakoutatari2600-turbo-native = false
+exclude-newer-span = "PT24H"
 
 [manifest]
 constraints = [

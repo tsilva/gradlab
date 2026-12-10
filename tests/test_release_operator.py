@@ -29,11 +29,13 @@ class ReleaseOperatorTests(unittest.TestCase):
             project = tomllib.load(handle)['tool']['uv']
         with (ROOT / 'uv-tool.toml').open('rb') as handle:
             config = tomllib.load(handle)
-        for key in ('exclude-newer', 'exclude-newer-package', 'constraint-dependencies'):
+        for key in ('exclude-newer', 'constraint-dependencies'):
             self.assertEqual(config[key], project[key], key)
+        self.assertEqual(config['exclude-newer'], '24 hours')
+        self.assertNotIn('exclude-newer-package', config)
+        self.assertNotIn('exclude-newer-package', project)
         with (ROOT / 'uv.lock').open('rb') as handle:
-            locked = tomllib.load(handle)['options']['exclude-newer-package']
-        self.assertEqual(locked, config['exclude-newer-package'])
+            self.assertNotIn('exclude-newer-package', tomllib.load(handle)['options'])
 
     def test_operator_lock_check_ignores_inherited_global_config(self):
         with patch.dict(os.environ, {'UV_CONFIG_FILE': '/unrelated/uv.toml'}), \

@@ -25,7 +25,9 @@ def test_uv_tool_config_matches_project_resolution_policy() -> None:
     project_uv = project["tool"]["uv"]
 
     assert tool_config["exclude-newer"] == project_uv["exclude-newer"]
-    assert tool_config["exclude-newer-package"] == project_uv["exclude-newer-package"]
+    assert tool_config["exclude-newer"] == "24 hours"
+    assert "exclude-newer-package" not in tool_config
+    assert "exclude-newer-package" not in project_uv
     assert "dependency-metadata" not in tool_config
     assert "dependency-metadata" not in project_uv
 

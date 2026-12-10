@@ -68,7 +68,7 @@ When changing dstack host behavior, preserve the root-owned runtime-image cleanu
 ## Dependencies
 
 Use `uv` for dependency resolution and keep `uv.lock` committed. Preserve Python supply-chain hardening in `pyproject.toml`.
-The intentional exceptions to the seven-day `exclude-newer` window are `env-breakoutatari2600-turbo-native`, `env-gradoom-turbo-torch`, `env-stableretro-turbo`, `env-supermariobrosnes-turbo-emu`, and `env-vizdoom-turbo`, because this project tracks current forward native Breakout, Torch-native Doom, Stable Retro, Mario, and ViZDoom runtimes while keeping the rest of the dependency graph age-gated. Keep the per-package cutoffs in `[tool.uv.exclude-newer-package]`, `uv-tool.toml`, and the user-level uv config in sync so `uv tool install . --editable` remains installable without extra flags.
+Every package, including the forward env runtimes, follows the 24-hour `exclude-newer` window with no per-package exceptions. Adopt a new env runtime release once it is 24 hours old. Keep `exclude-newer` identical in `pyproject.toml` and `uv-tool.toml` so `uv tool install . --editable` remains installable without extra flags.
 
 ## Instruction Ownership
 
