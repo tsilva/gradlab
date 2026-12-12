@@ -17,6 +17,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "publish-local": ("upload a complete local-only Run's checkpoints and journal", "gradlab.local_publication"),
     "evaluate-local": ("queue Acceptance for a completed source-overlay Run on this host", "gradlab.local_acceptance"),
     "rebind-mlflow": ("audit and replay an irrecoverable MLflow service replacement", "gradlab.mlflow_rebind"),
+    "archive-run": ("archive and restore a finished Run and its MLflow data", "gradlab.run_archive"),
     "train": ("train a checked-in recipe locally", "gradlab.local_train"),
     "experiment": ("launch and observe dstack training experiments", "gradlab.experiment_cli"),
     "eval": ("run a direct local evaluation", "gradlab.eval"),
