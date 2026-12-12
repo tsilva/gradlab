@@ -1,6 +1,6 @@
 ---
 name: gradlab_upload-checkpoint
-description: Publish GradLab Checkpoints and verify their Hugging Face bundles, replays, and collections, or create or refresh a game dashboard. Use the policy-release skill for accepted Policy Releases.
+description: Publish GradLab Checkpoints to Hugging Face with a verified compressed source Run archive, or create or refresh a game dashboard. Use the policy-release skill for accepted Policy Releases.
 ---
 
 # Upload Checkpoint
@@ -32,6 +32,10 @@ For completed direct local-only Runs, use `gradlab publish-local <run-directory>
 For queued Runs, inspect their supervisor-owned public inventory. Tracker sync
 requires its own request and preserves the original `complete_local` outcome.
 
+Before publishing a new Checkpoint to Hugging Face, upload or reuse a private,
+lossless archive of its complete source Run and verify its restore from the
+pinned Hub revision. Follow the [Run archive procedure](references/operations.md#archive-the-source-run).
+
 For a visual or interactive Checkpoint going to a Hugging Face model
 repo, include a representative episode from the exact Policy as root `replay.mp4`
 in the verified bundle. For game uploads, add the model repo to the owner's
@@ -54,6 +58,8 @@ Report unsupported input or missing evidence; cancellation/cleanup needs its own
 
 For Hugging Face model uploads, verify the published revision, the loaded Video
 Preview on the model page, and game collection membership where applicable.
+Verify that the model card links to the pinned Run archive and report both
+links with the restore result.
 For game uploads, verify the dashboard row and the Space's first position in the
 collection. Report a verified model publication and any blocked dashboard update
 separately so a retry can reconcile the existing model.

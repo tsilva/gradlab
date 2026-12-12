@@ -74,6 +74,39 @@ The [Mario reproduction recipe](../../experiments/goals/SuperMarioBros-Nes-v0/Di
 uses an explicit comparison protocol with Checkpoint Acceptance disabled. Its
 budget and progress steps count optimizer updates.
 
+### Finished Run archives
+
+Run the commands below from a checkout that provides `gradlab archive-run`.
+
+Use `gradlab archive-run collect-r2 --run RUN --destination SNAPSHOT` through
+an approved read-only storage route after checking that the allocation has
+released. This captures the Checkpoint bundles and verifies their coverage
+against the terminal receipts. Stage the retained metric journal in the
+snapshot and verify its segment inventory and event sequence against the
+terminal receipts. Then use `gradlab archive-run build --snapshot
+SNAPSHOT --mlflow-uri URI --output ARCHIVE` on the approved MLflow route to
+add the full tracking export. The archive is a Zstandard-compressed tar file
+with a SHA-256 manifest. The build preserves the original model ZIPs and their
+optimizer states.
+
+Upload a reviewed archive through an approved Hub transport to a private
+dataset repository. Pin the resulting Hub revision. Download from that revision
+and run `gradlab archive-run restore --archive ARCHIVE --destination NEW_DIR`.
+The restore verifies all archive files, reconstructs the original Checkpoints,
+and rebuilds and checks the tracking run in a fresh local SQLite store. Verify
+the retained journal's inventory and sequence again after restore. The receipt
+records the original and restored MLflow IDs. Runs with linked
+MLflow datasets or models need a separate restore contract. The archive workflow
+performs no R2 deletion.
+
+For a verified Run that never logged to MLflow, use the closed GradLab journal
+as the tracking record. Package it with the original Checkpoint bundles and
+Run provenance in a lossless `.tar.zst` with a SHA-256 member manifest. After
+downloading from the pinned Hub revision, verify every member and Checkpoint
+digest, check SQLite integrity or validate the retained segment inventory, and
+replay or read the complete metric journal. Record the absence of an original
+MLflow Run in the receipt. An inaccessible MLflow Run still requires its export.
+
 ### Credential-backed services
 
 The Hub domain client uses the actual publication credential resolver and installed

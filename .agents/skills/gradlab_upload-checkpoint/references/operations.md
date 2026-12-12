@@ -13,8 +13,9 @@ every publication or dashboard refresh.
   is optional and needs its own request. Queued Runs already publish through
   their supervisor; inspect their durable public inventory.
 - **Selected Checkpoint on Hugging Face:** a separately requested model upload
-  includes the replay and game collection steps below. Preserve its Run and
-  Checkpoint identity and qualify reported results as training or playback.
+  includes the Run archive, replay, and game collection steps below. Preserve
+  its Run and Checkpoint identity and qualify reported results as training or
+  playback.
 - **Accepted policy Release:** use
   [$gradlab_publish-policy-release](../../gradlab_publish-policy-release/SKILL.md).
 - **Promotion:** determine whether the requested Checkpoint has accepted
@@ -46,8 +47,9 @@ gradlab import-interrupted-checkpoint <run-snapshot> --checkpoint <relative.zip>
   --destination <private-import-directory>
 ```
 
-Verify the replay against the selected checkpoint before import. Publish only
-the verified `export/` directory through an approved exact-bundle transport.
+Verify the replay against the selected Checkpoint before import. Before
+publishing the verified `export/` directory through an approved exact-bundle
+transport, [archive the source Run](#archive-the-source-run).
 Retain `import.json` and the original evidence privately. Import leaves the
 source Run's state intact and creates no public Run or Acceptance receipt.
 
@@ -63,17 +65,44 @@ SQLite journal. The import retains those bytes verbatim. It validates the
 separate max-pooling playback correction and records its recipe digest and the
 publishable bundle's file hashes in `import.json`.
 
-Publish only the verified `export/` directory, through a reviewed exact-bundle
-Hub transport. Retain the import and original evidence privately. A supervised
+Before publishing the verified `export/` directory through a reviewed
+exact-bundle Hub transport, [archive the source Run](#archive-the-source-run).
+Retain the import and original evidence privately. A supervised
 checkpoint import does not enroll the source Run in the public Run catalog or
 assert tracker delivery. Verify the replay and its checkpoint binding before
 publication.
+
+## Archive the source Run
+
+1. Resolve the exact source Run and verify its closed checkpoint inventory.
+   Wait for active Runs to finish. For imported Runs, use the verified closed
+   source snapshot. Confirm that the archive includes the Checkpoint selected
+   for publication by its original SHA-256.
+2. Follow the [Run archive workflow](../../../../docs/agents/workflows.md#finished-run-archives).
+   Preserve every original Checkpoint ZIP and its optimizer state, Run
+   provenance, the retained journal, and the complete recoverable MLflow export
+   when a source MLflow Run exists. Use the journal restore path only after
+   verifying that the Run never had an MLflow record.
+3. Use an approved private Hugging Face dataset repository and a transport
+   approved for the full archive size. Follow the applicable outbound approval
+   policy for the archive, including its private destination. Reuse an existing
+   archive only when its pinned revision is reachable and its restore receipt
+   covers the exact Run and complete inventory, including the selected
+   Checkpoint. Otherwise upload the lossless `.tar.zst`, pin its Hub commit,
+   download that revision, and verify a clean restore. Record the archive URL,
+   revision, SHA-256, Checkpoint inventory, and restore receipt.
+4. Require the verified archive before the first public model write. If the
+   source inventory, tracking export, private upload, or restore is blocked,
+   keep the publication pending and preserve the source copies. Any later R2
+   cleanup requires its own authorization.
 
 ## Publish a model on Hugging Face
 
 1. Resolve the exact Checkpoint, its immutable identity, and the public model
    repository in the approved owner namespace. Ask if the Checkpoint or
-   repository is ambiguous. For visual or interactive environments, record a
+   repository is ambiguous. Complete the
+   [Run archive procedure](#archive-the-source-run) before publishing. For
+   visual or interactive environments, record a
    representative completed episode in Faithful Playback or reuse a verified
    recording of that Policy under the recorded execution rules. Render it as
    root `replay.mp4` and verify it decodes. Treat the episode as a preview.
@@ -87,8 +116,9 @@ publication.
    any required environment arguments. Use the exact destination and omit
    `@revision` so playback follows the current Hugging Face `main` branch.
    Reject a staged Quick start that uses a pinned revision or an R2 manifest.
-   Keep the exact Run and Checkpoint, immutable artifact links, and any R2
-   manifest in Provenance. Then record the exact destination, publishable
+   Keep the exact Run and Checkpoint identity and link the verified, pinned
+   private Hub Run archive in Provenance. Use that archive for durable Run
+   data links. Then record the exact destination, publishable
    filenames and hashes, evidence for the card's claims, and the collection
    addition where applicable. Use the owner's explicit publish request as
    authorization only when the applicable outbound policy permits it. If draft
