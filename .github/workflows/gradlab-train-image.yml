@@ -7,6 +7,11 @@ on:
         description: Exact pushed Git revision to build; defaults to the selected ref HEAD
         required: false
         type: string
+      deploy_modal_evaluator:
+        description: Deploy the Modal evaluator after building the worker image
+        required: false
+        default: true
+        type: boolean
       protected_modal_apps_json:
         description: Nonterminal Run evaluator apps that lifecycle cleanup must preserve
         required: false
@@ -322,7 +327,7 @@ jobs:
           path: gradlab-train-image.json
 
   deploy-modal-evaluator:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_modal_evaluator
     needs: build
     uses: ./.github/workflows/gradlab-modal-eval.yml
     with:

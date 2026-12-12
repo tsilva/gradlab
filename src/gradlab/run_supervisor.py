@@ -3019,9 +3019,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    from gradlab.direct_r2_access import CAPABILITY, MODE as DIRECT_R2, activate
     from gradlab.mlflow_tls import configure_private_mlflow_ca
-    from gradlab.training_vault import activate_public_ca, revoke_own_session, selected, validate_session
+    from gradlab.training_vault import MODE, activate_public_ca, revoke_own_session, selected, validate_session
 
+    if os.environ.get(MODE) == DIRECT_R2:
+        if os.environ.get("GRADLAB_ORCHESTRATOR") != "dstack":
+            raise ValueError("Dedicated direct R2 requires its dstack Attempt")
+        activate(os.environ.pop(CAPABILITY), run_id=os.environ["GRADLAB_DIRECT_R2_RUN_ID"],
+                 attempt_id=os.environ["GRADLAB_DIRECT_R2_ATTEMPT_ID"], environment=os.environ)
+        os.environ.pop(MODE)
     vault_ca = activate_public_ca()
     mlflow_ca = None
     try:

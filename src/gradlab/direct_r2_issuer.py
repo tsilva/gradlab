@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import ssl
 import stat
 import sys
 import urllib.request
@@ -111,26 +113,68 @@ def _issue(account, run_id, attempt_id, ttl, bodies, open_url):
             "credentials": credentials}
 
 
+def _opener():
+    proxy_url = os.environ.get("HTTPS_PROXY", "")
+    proxy = urlsplit(proxy_url)
+    address = os.environ.get("GRADLAB_VAULT_PROXY_ADDRESS", "127.0.0.1:8283")
+    if (proxy.scheme != "http" or proxy.hostname != "127.0.0.1"
+            or proxy.netloc.rsplit("@", 1)[-1] != address or not proxy.port or proxy.port < 1024
+            or proxy.username != "x-agent-vault" or not (proxy.password or "").startswith("agv_")
+            or proxy.path or proxy.query or proxy.fragment
+            or os.environ.get("HTTP_PROXY") != proxy_url
+            or any(os.environ.get(k, proxy_url) != proxy_url for k in ("http_proxy", "https_proxy"))
+            or os.environ.get("no_proxy") or os.environ.get("NO_PROXY")
+            or urllib.request.proxy_bypass("api.cloudflare.com")):
+        raise ValueError("Unreviewed issuer transport")
+    handlers = [urllib.request.ProxyHandler({"https": proxy_url}), _NoRedirect()]
+    if address != "127.0.0.1:8283" or "GRADLAB_R2_ISSUER_BUNDLE" in os.environ:
+        ca = Path(os.environ["SSL_CERT_FILE"])
+        pem = ca.read_text()
+        if (ca.is_symlink() or pem.count("-----BEGIN") != 1 or "PRIVATE KEY" in pem
+                or hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+                != os.environ["GRADLAB_VAULT_CA_SHA256"]):
+            raise ValueError("Invalid issuer CA")
+        context = ssl.create_default_context(cadata=pem)
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers)
+
+
+def _check_scope(opener, policy, observer):
+    host = "app.infisical.com"
+    if urllib.request.proxy_bypass(host):
+        raise ValueError("Unverified discovery path")
+    with opener.open(f"https://{host}/api/v1/agent-vault/session/services", timeout=10) as result:
+        response = json.loads(result.read(65536))
+    item, = response["services"]
+    if (response["session"]["accessBundle"] != os.environ["GRADLAB_R2_ISSUER_BUNDLE"]
+            or item["hosts"] != ["api.cloudflare.com"] or item["allowedMethods"] != ["POST"]
+            or item["allowedPathPrefixes"] != [
+                f"/client/v4/accounts/{policy['account_id']}/r2/temp-access-credentials"]
+            or item["localSigning"] is not True or item["observerOnly"] is not observer):
+        raise ValueError("Credential issuer scope mismatch")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--observer-only", action="store_true")
+    parser.add_argument("--check-scope", action="store_true")
     args = parser.parse_args(argv)
-    proxy_url = os.environ.get("HTTPS_PROXY", "")
-    proxy = urlsplit(proxy_url)
-    if (not all(stat.S_ISFIFO(os.fstat(stream.fileno()).st_mode) for stream in (sys.stdin, sys.stdout))
-            or proxy.scheme != "http" or proxy.hostname != "127.0.0.1" or proxy.port != 8283
-            or proxy.username != "x-agent-vault" or not (proxy.password or "").startswith("agv_")
-            or os.environ.get("HTTP_PROXY") != proxy_url
-            or os.environ.get("https_proxy", proxy_url) != proxy_url
-            or os.environ.get("no_proxy") or os.environ.get("NO_PROXY")):
-        parser.exit(1, "Direct R2 issuer requires the shared Mac Vault proxy and private pipes\n")
     try:
-        opener = urllib.request.build_opener(_NoRedirect())
+        if not args.check_scope and not all(
+            stat.S_ISFIFO(os.fstat(stream.fileno()).st_mode) for stream in (sys.stdin, sys.stdout)
+        ):
+            raise ValueError("Private pipes required")
+        opener = _opener()
+        policy = _read_config(args.config)
+        if args.check_scope or "GRADLAB_R2_ISSUER_BUNDLE" in os.environ:
+            _check_scope(opener, policy, args.observer_only)
+        if args.check_scope:
+            return 0
         request = json.loads(sys.stdin.read(65536))
         if args.observer_only != (request.get("purpose") == "observe"):
             raise ValueError("Direct R2 request does not match the reviewed command")
-        result = _mint(_read_config(args.config), request, open_url=opener.open)
+        result = _mint(policy, request, open_url=opener.open)
     except Exception:
         parser.exit(1, "Direct R2 grant failed; private diagnostics withheld\n")
     json.dump(result, sys.stdout)

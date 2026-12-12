@@ -87,6 +87,26 @@ def inventory():
     print(json.dumps({"fleet": fleet.name, "offers": offers}))
 
 
+def check_follow():
+    from gradlab.operator_environment import load_repository_operator_environment
+    from gradlab.r2_store import R2Bucket, RunStorageConfig
+
+    _, backend = _fleet_backend()
+    result = backend._command(
+        ["ps", "--project", backend.project, "--last", "1", "--json"], timeout=10,
+    )
+    runs = json.loads(result.stdout)["runs"]
+    if not isinstance(runs, list) or len(runs) > 1:
+        raise LaunchError("Unexpected dstack listing")
+    load_repository_operator_environment(ROOT)
+    storage = RunStorageConfig.from_env()
+    for role in ("control", "evaluation", "models"):
+        bucket = R2Bucket(getattr(storage, role))
+        name, prefix = bucket._s3_parts("runs/")
+        bucket._s3_client().list_objects_v2(Bucket=name, Prefix=prefix, MaxKeys=1)
+    print(json.dumps({"ok": True, "read_only": True, "coordinator": True, "r2_buckets": 3}))
+
+
 def reservations(path):
     from gradlab.autoresearch import load_state, study_path
 
@@ -104,6 +124,13 @@ def reservations(path):
 
 def main(arguments=None):
     arguments = list(sys.argv[1:] if arguments is None else arguments)
+    follow_check = arguments == ["check-follow"] and os.environ.get("GRADLAB_TRAINING_FOLLOW") == "1"
+    reservation_check = len(arguments) == 3 and arguments[:2] == ["reservations", "--study"]
+    if os.environ.get("GRADLAB_TRAINING_STUDY_READ") == "1":
+        if arguments[:1] in (["reconcile"], ["collect-training-evidence"]):
+            arguments.insert(0, "autoresearch")
+        elif not follow_check and not reservation_check:
+            raise LaunchError("Use the study profile for read-only observation and evidence")
     command = arguments[:2]
     allowed = {
         "experiment": {
@@ -112,8 +139,41 @@ def main(arguments=None):
         },
         "autoresearch": {"reconcile", "collect-training-evidence"},
     }
-    reservation_check = len(arguments) == 3 and command == ["reservations", "--study"]
-    if not reservation_check and arguments not in (["check"], ["inventory"]) and (
+    if os.environ.get("GRADLAB_DIRECT_R2_SCHEDULING") == "1":
+        dedicated = os.environ.get("GRADLAB_DIRECT_R2_DEDICATED") == "1"
+        operations = {"operator-preflight", "launch", "status", "retire-direct-r2"}
+        if dedicated:
+            operations.update({"retry", "resume-submit"})
+        else:
+            operations.add("submit-shared")
+        if arguments != ["inventory"] and not (
+            len(command) == 2 and command[0] == "experiment" and command[1] in operations
+        ):
+            raise LaunchError("The direct R2 operator only supports bounded local operations")
+        if command == ["experiment", "launch"]:
+            # This entry point accepts only the reviewed launch vocabulary.
+            # In particular, argparse abbreviations cannot replace the pinned image.
+            required = {
+                "--worker-access": "direct-r2", "--compute": "local",
+                "--checkpoint-eval-backend": "none",
+            }
+            flags = {
+                *required, "--recipe-file", "--target", "--seed", "--max-duration",
+                "--existing-runtime-only", "--submission-key", "--run-description",
+                "--stage-shared-allocation", "--json", "--set",
+            }
+            if (
+                any(arg.startswith("--") and arg not in flags for arg in arguments)
+                or any(arguments.count(arg) != 1 for arg in flags - {"--json", "--set", "--stage-shared-allocation"})
+                or arguments.count("--stage-shared-allocation") != (0 if dedicated else 1)
+                or any(arguments[arguments.index(k) + 1:][:1] != [v] for k, v in required.items())
+            ):
+                raise LaunchError("This operator only admits bounded local direct R2 workers")
+            receipt = Path(os.environ.get("GRADLAB_DIRECT_R2_RUNTIME_RECEIPT", ""))
+            if not receipt.is_absolute() or receipt.is_symlink() or not receipt.is_file():
+                raise LaunchError("A pinned training image receipt is required")
+            arguments += ["--runtime-image-ref-file", str(receipt)]
+    if not reservation_check and not follow_check and arguments not in (["check"], ["inventory"]) and (
         len(command) != 2 or command[1] not in allowed.get(command[0], ())
     ):
         raise LaunchError("Use a reviewed training inventory, lifecycle or evidence operation")
@@ -130,6 +190,8 @@ def main(arguments=None):
     })
     if arguments == ["check"]:
         check_storage()
+    elif follow_check:
+        check_follow()
     elif arguments == ["inventory"] or reservation_check:
         from gradlab.training_vault import TrainingVaultCommandError
 

@@ -1580,6 +1580,86 @@ def test_reconcile_projection_retry_preserves_one_authoritative_receipt(tmp_path
     assert output["wandb_projected"] is False
 
 
+def test_shared_submission_checks_only_the_staged_direct_r2_recipe() -> None:
+    from gradlab.experiment_cli import _manifest_only_submission
+    from gradlab.run_authority import RunAuthority
+
+    original = _manifest_only_run()
+    payload = b'{"fixture":true}'
+    manifest = replace(
+        original,
+        recipe_sha256=hashlib.sha256(payload).hexdigest(),
+        compute={**original.compute, "direct_r2": {"secret_ref": "fixture"},
+                 "shared_training": {"max_concurrent_runs": 2}},
+    )
+    authority = object.__new__(RunAuthority)
+    authority.control = mock.Mock()
+    authority.evaluation = mock.Mock()
+    authority.models = mock.Mock()
+    authority.semantic_state = mock.Mock(return_value={
+        "manifest": manifest.to_dict(), "attempts": [manifest.to_dict()],
+    })
+    authority.evaluation.iter_keys.return_value = iter(())
+    authority.models.iter_keys.return_value = iter(())
+    run = manifest.run_id
+    recipe = authority.scoped_recipe_document_key(run, manifest.recipe_sha256)
+    base = [f"runs/{run}/manifest.json", f"runs/{run}/attempts/{manifest.attempt_id}/manifest.json",
+            authority.coordinator_binding_key(run, manifest.attempt_id)]
+    authority.control.iter_keys.return_value = [*base, recipe]
+    authority.control.get_bytes.return_value = payload
+    assert _manifest_only_submission(authority, run).to_dict() == manifest.to_dict()
+    authority.control.get_bytes.assert_called_once_with(recipe)
+    authority.control.get_bytes.return_value = b"changed"
+    with pytest.raises(RuntimeError, match="recipe"):
+        _manifest_only_submission(authority, run)
+    authority.control.get_bytes.return_value = payload
+    for extra in ([], [recipe, f"runs/{run}/writer-lease.json"], [recipe, recipe + ".other"]):
+        authority.control.iter_keys.return_value = [*base, *extra]
+        with pytest.raises(RuntimeError):
+            _manifest_only_submission(authority, run)
+    non_direct = replace(manifest, compute=original.compute).to_dict()
+    authority.semantic_state.return_value = {"manifest": non_direct, "attempts": [non_direct]}
+    authority.control.iter_keys.return_value = [*base, recipe]
+    with pytest.raises(RuntimeError, match="beyond"):
+        _manifest_only_submission(authority, run)
+
+
+def test_dedicated_submit_claim_survives_lost_acknowledgement() -> None:
+    from gradlab.direct_r2_access import CAPABILITY, secret_ref
+    from gradlab.experiment_cli import _dedicated_submission_key, _submit_dedicated_direct_r2
+    from gradlab.r2_store import ConditionalWriteConflict
+
+    original = _manifest_only_run()
+    ref = secret_ref(original.attempt_id)
+    manifest = replace(
+        original, compute={**original.compute, "direct_r2": {"secret_ref": ref}},
+        modal={**original.modal, "enabled": False},
+    )
+    authority = mock.Mock()
+    authority.control.put_json.side_effect = [None, ConditionalWriteConflict("already claimed")]
+    backend = mock.Mock()
+    backend.environment = {"GRADLAB_DIRECT_R2_SCHEDULING": "1", "GRADLAB_DIRECT_R2_DEDICATED": "1"}
+    uri = f"s3://control-private/runs/{manifest.run_id}/manifest.json"
+
+    def lose_acknowledgement(request):
+        assert request.secret_bindings == {CAPABILITY: ref}
+        assert request.plain_env["GRADLAB_DIRECT_R2_RUN_ID"] == manifest.run_id
+        assert request.plain_env["GRADLAB_DIRECT_R2_ATTEMPT_ID"] == manifest.attempt_id
+        assert backend.environment[ref] == "synthetic grant"
+        assert authority.control.put_json.call_args.args[0] == _dedicated_submission_key(manifest)
+        assert authority.control.put_json.call_args.kwargs == {"create_only": True}
+        raise RuntimeError("lost coordinator acknowledgement")
+
+    backend.submit.side_effect = lose_acknowledgement
+    with mock.patch("gradlab.direct_r2_access.issue", return_value="synthetic grant"):
+        with pytest.raises(RuntimeError, match="lost coordinator acknowledgement"):
+            _submit_dedicated_direct_r2(manifest, uri, None, authority, backend)
+        assert ref not in backend.environment
+        with pytest.raises(ConditionalWriteConflict):
+            _submit_dedicated_direct_r2(manifest, uri, None, authority, backend)
+    assert backend.submit.call_count == 1
+
+
 def test_resume_submit_recovers_only_the_original_manifest(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

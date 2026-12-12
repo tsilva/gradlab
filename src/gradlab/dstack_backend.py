@@ -325,7 +325,7 @@ def render_task_config(request: TaskRequest) -> dict[str, Any]:
             *[f"{name}=${{{{ secrets.{name} }}}}" for name in sorted(set(request.secret_env))],
             *[f"{name}=${{{{ secrets.{source} }}}}" for name, source in sorted(request.secret_bindings.items())],
         ],
-        "commands": ['python -m gradlab.run_supervisor --manifest-uri "$GRADLAB_RUN_MANIFEST_URI"'],
+        "commands": [_SUPERVISOR_COMMAND],
         "resources": {
             # An unsplit SSH fleet contributes the whole machine as one block.
             # Minimum ranges admit that block while retaining the resource floor
@@ -491,6 +491,32 @@ def render_fleet_config(
     }
 
 
+_SUPERVISOR_COMMAND = 'python -m gradlab.run_supervisor --manifest-uri "$GRADLAB_RUN_MANIFEST_URI"'
+
+# Use the SDK shipped with the reviewed CLI. The interactive CLI initializes
+# repository metadata even for a virtual repo. An enrolled image-only fleet
+# already has its virtual repo, and admission needs only get_plan and apply.
+_SHARED_IMAGE_APPLY = """
+import json, os, sys
+from dstack.api import Client, Task
+from dstack._internal.core.models.profiles import Profile
+config = json.load(sys.stdin)
+task = Task.parse_obj(config)
+if task.files or task.repos or task.creation_policy != 'reuse' or not task.fleets:
+    raise RuntimeError('Expected an existing image-only fleet')
+client = Client.from_config(project_name=os.environ['DSTACK_PROJECT'],
+                            server_url=os.environ['DSTACK_SERVER_URL'],
+                            user_token=os.environ['DSTACK_TOKEN'])
+plan = client.runs.get_run_plan(configuration=task, profile=Profile(name='default'), configuration_path='-')
+if (plan.current_resource is not None or plan.action != 'create' or plan.run_spec.run_name != task.name
+        or not plan.job_plans or not plan.job_plans[0].offers):
+    raise RuntimeError('Expected a new task on an available worker')
+run = client.runs.apply_plan(run_plan=plan, reserve_ports=False)
+if run.name != task.name:
+    raise RuntimeError('Unconfirmed task identity')
+"""
+
+
 class DstackBackend:
     def __init__(
         self,
@@ -567,6 +593,30 @@ class DstackBackend:
             timeout=30,
         )
 
+    def _open_secret_request(self, request):
+        from gradlab.training_vault import selected, validate_session
+
+        if not selected(self.environment):
+            return urllib.request.urlopen(request, timeout=30)
+        # macOS can exempt loopback from environment proxies. A direct request
+        # here would send the worker grant to an unauthenticated local listener.
+        from gradlab.direct_r2_issuer import _NoRedirect
+        from urllib.parse import urlsplit
+        import base64
+
+        proxy = urlsplit(validate_session(self.environment))
+        endpoint = urlsplit(self.server_url)
+        if (endpoint.scheme != "http" or endpoint.hostname != "127.0.0.1"
+                or endpoint.username is not None or not endpoint.port or endpoint.path
+                or endpoint.query or endpoint.fragment):
+            raise ValueError("Expected the reviewed dstack coordinator")
+        auth = base64.b64encode(f"{proxy.username}:{proxy.password}".encode()).decode()
+        request.add_unredirected_header("Proxy-Authorization", "Basic " + auth)
+        request.set_proxy(f"{proxy.hostname}:{proxy.port}", "http")
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(
+            request, timeout=30,
+        )
+
     def sync_project_secrets(self, names: Sequence[str]) -> None:
         self.preflight()
         server_url = self.environment["DSTACK_SERVER_URL"].rstrip("/")
@@ -588,7 +638,7 @@ class DstackBackend:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(request, timeout=30) as response:
+                with self._open_secret_request(request) as response:
                     response.read()
             except urllib.error.HTTPError as exc:
                 raise RuntimeError(
@@ -656,11 +706,18 @@ class DstackBackend:
         return cloud, None
 
     def submit(self, request: TaskRequest) -> DstackTask:
-        self.sync_project_secrets((
-            *request.secret_env,
-            *(name for name in request.secret_bindings.values() if name in self.environment),
-        ))
-        return self._apply_task(render_task_config(request))
+        from gradlab.direct_r2_access import CAPABILITY
+
+        config = render_task_config(request)
+        if CAPABILITY in request.secret_bindings:
+            config["retry"] = {"on_events": ["no-capacity"], "duration": "5m"}
+            self._sync_direct_secrets(request.secret_env, (request.secret_bindings[CAPABILITY],))
+        else:
+            self.sync_project_secrets((
+                *request.secret_env,
+                *(name for name in request.secret_bindings.values() if name in self.environment),
+            ))
+        return self._apply_task(config)
 
     def submit_shared(self, requests: Sequence[TaskRequest], *, policy: SharedTraining) -> DstackTask:
         config = render_shared_task_config(requests, policy=policy)
@@ -670,6 +727,10 @@ class DstackBackend:
         direct_refs = tuple(request.secret_bindings[CAPABILITY] for request in requests
                             if CAPABILITY in request.secret_bindings)
         names = tuple(name for request in requests for name in request.secret_env if name not in MARKERS)
+        self._sync_direct_secrets(names, direct_refs)
+        return self._apply_task(config)
+
+    def _sync_direct_secrets(self, names: Sequence[str], direct_refs: Sequence[str]) -> None:
         try:
             self.sync_project_secrets((*names, *direct_refs))
         except Exception as exc:
@@ -679,7 +740,15 @@ class DstackBackend:
                 except RuntimeError:
                     exc.add_note(f"Check whether coordinator secret {name} needs removal before any recovery")
             raise
-        return self._apply_task(config)
+
+    def direct_r2_secret_names(self) -> set[str]:
+        endpoint = f"{self.server_url}/api/project/{self.project}/secrets/list"
+        headers = {"Authorization": f"Bearer {self.environment['DSTACK_TOKEN']}",
+                   "Content-Type": "application/json", "X-API-VERSION": DSTACK_VERSION}
+        request = urllib.request.Request(endpoint, data=b"{}", headers=headers, method="POST")
+        with self._open_secret_request(request) as response:
+            return {row["name"] for row in json.load(response)
+                    if re.fullmatch(r"GRADLAB_DIRECT_R2_[A-F0-9]{16}", row["name"])}
 
     def remove_direct_r2_secret(self, name: str) -> None:
         if re.fullmatch(r"GRADLAB_DIRECT_R2_[A-F0-9]{16}", name) is None:
@@ -688,38 +757,63 @@ class DstackBackend:
         headers = {"Authorization": f"Bearer {self.environment['DSTACK_TOKEN']}",
                    "Content-Type": "application/json", "X-API-VERSION": DSTACK_VERSION}
 
-        def listed() -> bool:
-            request = urllib.request.Request(endpoint + "list", data=b"{}", headers=headers, method="POST")
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return any(item["name"] == name for item in json.load(response))
-
         try:
-            if listed():
+            if name in self.direct_r2_secret_names():
                 request = urllib.request.Request(
                     endpoint + "delete", data=json.dumps({"secrets_names": [name]}).encode(),
                     headers=headers, method="POST",
                 )
-                with urllib.request.urlopen(request, timeout=30):
+                with self._open_secret_request(request):
                     pass
-                if listed():
+                if name in self.direct_r2_secret_names():
                     raise ValueError("Direct R2 secret is still present")
         except (OSError, KeyError, TypeError, ValueError):
             raise RuntimeError("Direct R2 coordinator secret removal could not be verified") from None
 
     def _apply_task(self, config: dict[str, Any]) -> DstackTask:
-        self._command(
-            [
-                "apply",
-                "--project",
-                self.project,
-                "-f",
-                "-",
-                "-y",
-                "-d",
-            ],
-            input_text=yaml.safe_dump(config, sort_keys=False),
-            timeout=180,
-        )
+        if self.environment.get("GRADLAB_DIRECT_R2_SCHEDULING") == "1":
+            from gradlab.training_vault import validate_session
+
+            validate_session(self.environment)
+            commands = config.get("commands")
+            dedicated = (
+                self.environment.get("GRADLAB_DIRECT_R2_DEDICATED") == "1"
+                and commands == [_SUPERVISOR_COMMAND]
+                and "gradlab-run-id" in config.get("tags", {})
+            )
+            if not os.path.isabs(self.executable) or (
+                commands != ["python -m gradlab.shared_training_runner"] and not dedicated
+            ):
+                raise ValueError("Expected the pinned training adapter")
+            interpreter = os.path.join(os.path.dirname(self.executable), "python")
+            with open(self.executable, "rb") as launcher:
+                if launcher.readline().strip() != b"#!" + os.fsencode(interpreter):
+                    raise ValueError("Unexpected dstack interpreter")
+            result = subprocess.run(
+                [interpreter, "-I", "-B", "-c", _SHARED_IMAGE_APPLY],
+                input=json.dumps(config), text=True, capture_output=True, timeout=180,
+                env={k: self.environment[k] for k in (
+                    "HOME", "PATH", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
+                    "NO_PROXY", "no_proxy", "DSTACK_PROJECT", "DSTACK_SERVER_URL", "DSTACK_TOKEN",
+                    "DSTACK_CLI_TRACKING_DISABLED", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+                ) if k in self.environment},
+            )
+            if result.returncode:
+                raise RuntimeError("Image admission failed. Reconcile before recovery.")
+        else:
+            self._command(
+                [
+                    "apply",
+                    "--project",
+                    self.project,
+                    "-f",
+                    "-",
+                    "-y",
+                    "-d",
+                ],
+                input_text=yaml.safe_dump(config, sort_keys=False),
+                timeout=180,
+            )
         return DstackTask(
             project=self.project,
             name=str(config["name"]),
