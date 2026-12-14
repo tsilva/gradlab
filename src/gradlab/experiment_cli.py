@@ -986,11 +986,13 @@ def cmd_launch(args: argparse.Namespace) -> int:
         resources=resources,
     )
     duration = selected_compute.bounded_duration_seconds
+    vault_context = shared_context
     if direct_r2:
         check_duration(duration)
         if allocation is None:
             check_duration(duration + DELIVERY_MARGIN_SECONDS)
-    vault_context = shared_context if allocation is not None else worker_context()
+    elif allocation is None:
+        vault_context = worker_context()
     if vault_context is not None and duration is None:
         raise OperatorConfigurationError(
             "Local training has no time limit by default. This Agent Vault route has "
@@ -2888,7 +2890,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
     compute["coordinator_binding_basis"] = "retry-preserved"
     from gradlab.training_vault import WORKER_CAPABILITY, worker_context
 
-    vault_context = worker_context()
+    vault_context = None if direct_r2 else worker_context()
     if direct_r2:
         from gradlab.direct_r2_access import check_duration, secret_ref
 

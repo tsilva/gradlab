@@ -723,6 +723,43 @@ def test_launch_operator_preflight_runs_before_runtime_readiness(
     runtime_release.assert_not_called()
 
 
+def test_dedicated_direct_r2_launch_does_not_require_a_vault_worker_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GRADLAB_DIRECT_R2_DEDICATED", "1")
+    monkeypatch.delenv("GRADLAB_VAULT_WORKER_CAPABILITY_TOKEN", raising=False)
+    monkeypatch.setenv("MLFLOW_OPERATOR_PROFILE", "fixture")
+    monkeypatch.setenv("MLFLOW_ALLOWED_FLEETS", "b3")
+    args = build_parser().parse_args([
+        "launch",
+        "--recipe-file", "experiments/goals/SuperMarioBros-Nes-v0/Level1-1/recipes/ppo_sil.yaml",
+        "--worker-access", "direct-r2",
+        "--compute", "local",
+        "--target", "b3",
+        "--checkpoint-eval-backend", "none",
+        "--max-duration", "4h",
+    ])
+    backend = SimpleNamespace(select_compute=lambda request, **kwargs: (request, None))
+    preflight = {"compute": {"local_fleet": "b3", "resources": DstackResources().as_manifest()}}
+    with (
+        mock.patch("gradlab.experiment_cli.clean_git_source_sha", return_value="a" * 40),
+        mock.patch(
+            "gradlab.experiment_cli._operator_preflight",
+            return_value=(None, None, backend, preflight),
+        ),
+        mock.patch("gradlab.experiment_cli.mlflow_auth_mode", return_value="network"),
+        mock.patch("gradlab.training_vault.worker_context") as worker_context,
+        mock.patch(
+            "gradlab.experiment_cli.runtime_release_from_args",
+            side_effect=RuntimeError("reached runtime readiness"),
+        ),
+        pytest.raises(RuntimeError, match="reached runtime readiness"),
+    ):
+        cmd_launch(args)
+
+    worker_context.assert_not_called()
+
+
 def test_launch_rejects_invalid_recipe_override_before_external_preflight() -> None:
     root = Path.cwd().resolve()
     goal = (root / "experiments/goals/Breakout-Atari2600-v0/FirstWall/_goal.yaml").resolve()
