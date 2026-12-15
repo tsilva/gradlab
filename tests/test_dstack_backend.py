@@ -121,8 +121,15 @@ class DstackBackendTests(unittest.TestCase):
                                if row.startswith(ALLOCATION_ENV + "=")))
         self.assertEqual([x["run_id"] for x in plan["members"]], [x.run_id for x in requests])
         self.assertEqual(len([row for row in config["env"] if "${{ secrets." in row]), 3)
-        with self.assertRaisesRegex(ValueError, "opt-in"):
-            render_shared_task_config(requests, policy=SharedTraining(2, 8192, 3072, 2048))
+        rolling = render_shared_task_config(requests, policy=SharedTraining(2, 15000, 3072, 2048))
+        plan = json.loads(next(row.split("=", 1)[1] for row in rolling["env"]
+                               if row.startswith(ALLOCATION_ENV + "=")))
+        self.assertEqual(plan["policy"]["max_concurrent_runs"], 2)
+        self.assertEqual([x["run_id"] for x in plan["members"]], [x.run_id for x in requests])
+        with self.assertRaisesRegex(ValueError, "disk"):
+            render_shared_task_config(requests, policy=SharedTraining(2, 8192, 3072, 18000))
+        with self.assertRaisesRegex(ValueError, "CPUs"):
+            policy.slot_count(4, 2)
         with self.assertRaisesRegex(ValueError, "RAM"):
             render_shared_task_config(requests, policy=SharedTraining(3, 20000, 3072, 2048))
 

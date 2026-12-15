@@ -5,6 +5,7 @@ import hashlib
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
@@ -846,6 +847,46 @@ class RunSupervisorTests(unittest.TestCase):
         with patch.object(supervisor.authority, "publish_state_archive") as publish:
             self.assertEqual(supervisor._publish_state_archive(), 0)
         publish.assert_not_called()
+
+    def test_waiting_member_requires_grant_through_original_deadline_and_delivery(self) -> None:
+        from gradlab.direct_r2_access import DELIVERY_MARGIN_SECONDS
+
+        created = datetime.fromisoformat(self.manifest.created_at) - timedelta(minutes=30)
+        manifest = replace(self.manifest, created_at=created.isoformat(), compute={
+            **self.manifest.compute, "shared_training": {"max_concurrent_runs": 3},
+            "direct_r2": {},
+        })
+        minimum = created + timedelta(seconds=3600 + DELIVERY_MARGIN_SECONDS)
+        with (
+            patch("gradlab.run_supervisor._manifest_from_document", return_value=manifest),
+            patch.dict("os.environ", {
+                "GRADLAB_DIRECT_R2_RUN_ID": self.run_id,
+                "GRADLAB_DIRECT_R2_ATTEMPT_ID": manifest.attempt_id,
+                "GRADLAB_DIRECT_R2_EXPIRES_AT": (minimum + timedelta(seconds=1)).isoformat(),
+            }),
+        ):
+            self.assertEqual(self.supervisor()._task_deadline(), created.timestamp() + 3600)
+            with (
+                patch.dict("os.environ", {"GRADLAB_DIRECT_R2_EXPIRES_AT": minimum.isoformat()}),
+                self.assertRaisesRegex(ValueError, "cannot cover training and delivery"),
+            ):
+                self.supervisor()
+
+    def test_expired_waiting_member_records_failure_without_starting(self) -> None:
+        supervisor = self.supervisor()
+        supervisor.manifest = replace(self.manifest, compute={
+            **self.manifest.compute, "shared_training": {"max_concurrent_runs": 3},
+        })
+        with (
+            patch.object(supervisor.clock, "time", return_value=supervisor._task_deadline()),
+            patch.object(supervisor, "_start_learner") as start,
+        ):
+            self.assertEqual(supervisor.run(), 1)
+        start.assert_not_called()
+        receipt = self.authority.control.get_json(
+            f"runs/{self.run_id}/attempts/{self.manifest.attempt_id}/terminal.json"
+        )
+        self.assertIn("exhausted its task budget", receipt["drain"]["failure"]["message"])
 
     def test_startup_failure_creates_resumable_terminal_receipt(self) -> None:
         supervisor = self.supervisor()

@@ -239,8 +239,8 @@ class ExperimentBatch:
             raise ValueError("Batch requires 1..31 finite intents")
         if "shared_training" in p:
             policy = SharedTraining.from_document(p["shared_training"])
-            if not 2 <= len(intents) <= policy.max_concurrent_runs:
-                raise ValueError("A shared batch requires one fixed allocation within its configured limit")
+            if len(intents) < 2 or policy.max_concurrent_runs < 2:
+                raise ValueError("Shared training requires at least two intents and two slots")
         worker_access = p.get("worker_access", "agent-vault")
         if worker_access not in {"agent-vault", "direct-r2"} or (
             worker_access == "direct-r2" and "shared_training" not in p

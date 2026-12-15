@@ -82,9 +82,12 @@ class SharedTraining:
             raise ValueError("Invalid shared training resource policy")
         return cls(**value)
 
-    def validate_size(self, member_count: int, cpu_count: int) -> None:
-        if not 2 <= member_count <= min(self.max_concurrent_runs, cpu_count):
-            raise ValueError("Shared training group exceeds the opt-in or CPU capacity")
+    def slot_count(self, member_count: int, cpu_count: int) -> int:
+        """Only simultaneous members share the CPU and device budget."""
+        slots = min(member_count, self.max_concurrent_runs)
+        if not 2 <= member_count <= 31 or not 2 <= slots <= cpu_count:
+            raise ValueError("Shared training requires 2..31 members and enough CPUs for all active slots")
+        return slots
 
 
 def task_document(
@@ -389,13 +392,15 @@ def render_shared_task_config(
         raise ValueError("Shared training requires member Attempts")
     first = requests[0]
     first.validate()
-    policy.validate_size(len(requests), first.resources.cpu)
+    slots = policy.slot_count(len(requests), first.resources.cpu)
     units = {"MB": 1, "GB": 1024, "TB": 1024**2}
     for kind, requested, per_run in (
         ("RAM", first.resources.memory, policy.member_ram_mib),
         ("disk", first.resources.disk, policy.member_disk_mib),
     ):
-        if per_run * len(requests) >= int(requested[:-2]) * units[requested[-2:]]:
+        # Workspaces survive until allocation teardown, including failed members.
+        count = len(requests) if kind == "disk" else slots
+        if per_run * count >= int(requested[:-2]) * units[requested[-2:]]:
             raise ValueError(f"Shared training {kind} reservations exceed the task request")
     if len({request.run_id for request in requests}) != len(requests):
         raise ValueError("Shared training requires distinct Runs")

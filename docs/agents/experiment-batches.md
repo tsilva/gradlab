@@ -44,21 +44,34 @@ finish before a new selection can acquire the shared queue lock.
 
 ## Shared local GPU allocation
 
-The default batch admits one Run at a time. To opt in to one fixed group
-sharing a GPU, add this object to the batch document and provide two or more
-intents within its configured limit. The example reserves 8 GiB of RAM,
-3 GiB of VRAM and 2 GiB of scratch per Run.
+The default batch admits one Run at a time. For a rolling batch, add this
+object and supply 2 to 31 ordered intents. The example reserves 8 GiB of
+RAM and 3 GiB of VRAM per active slot and 2 GiB of scratch per intent.
 
 ```json
 {
   "shared_training": {
-    "max_concurrent_runs": 2,
+    "max_concurrent_runs": 3,
     "member_ram_mib": 8192,
     "member_vram_mib": 3072,
     "member_disk_mib": 2048
   }
 }
 ```
+
+With four intents and three slots, the container starts the first three.
+As soon as any supervisor finishes and its children exit, the fourth starts
+on the freed CPU partition with its own workspace, identity and access.
+Refill happens inside the container, independently of operator polling.
+An individual failure counts against the batch outcome and frees its slot.
+The task exits once all members have finished. Shutting down the allocation
+stops refills. Cancel an individual admitted Run by its ID, even while it waits.
+
+All members are bound at submission. Include time waiting for a slot, training
+and final delivery in each member's finite whole-task limit. For example, allow
+two waves of training for four similar Runs on three slots. Waiting does not
+restart the clock or extend the session. Reserve disk for every member because
+the container retains their workspaces until teardown.
 
 Shared members require the same exact runtime image, a compatible read-only
 ROM mount, a local one-GPU fleet, and one brokered worker session per Attempt.

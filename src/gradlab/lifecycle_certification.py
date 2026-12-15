@@ -1419,7 +1419,8 @@ def _scenario_shared_allocation_cancellation(root: Path) -> dict[str, Any]:
     stopped = []
     exit_codes = supervise_members(
         (first, second),
-        spawn=lambda index, _: process[index],
+        slots=2,
+        spawn=lambda index, member, slot: process[index],
         reap=lambda index, _process=None: reaped.append(index),
         pause=lambda: fixture.clock.advance(1),
         should_stop=lambda: False,

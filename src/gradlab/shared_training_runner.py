@@ -21,6 +21,7 @@ from gradlab.training_vault import MODE, install_placeholders
 
 
 _FIRST_WORKER_UID = 51000
+_WORKSPACE = Path("/workspace")
 _IMAGE_ENV = (
     "PATH", "PYTHONPATH", "LD_LIBRARY_PATH", "LANG", "LC_ALL",
     "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "NVIDIA_DRIVER_CAPABILITIES",
@@ -58,7 +59,7 @@ def _owned_pids(uid: int) -> list[int]:
     return found
 
 
-def _check_fit(policy: SharedTraining, count: int, root: Path) -> None:
+def _check_fit(policy: SharedTraining, slots: int, members: int, root: Path) -> None:
     free_ram_mib = next(
         int(line.split()[1]) // 1024
         for line in Path("/proc/meminfo").read_text().splitlines()
@@ -76,12 +77,12 @@ def _check_fit(policy: SharedTraining, count: int, root: Path) -> None:
     if len(output) != 1:
         raise RuntimeError("Shared training requires exactly one visible NVIDIA GPU")
     values = (
-        ("RAM", policy.member_ram_mib, free_ram_mib),
-        ("VRAM", policy.member_vram_mib, int(output[0])),
-        ("scratch disk", policy.member_disk_mib, shutil.disk_usage(root).free // 1024**2),
+        ("RAM", policy.member_ram_mib * slots, free_ram_mib),
+        ("VRAM", policy.member_vram_mib * slots, int(output[0])),
+        ("scratch disk", policy.member_disk_mib * members, shutil.disk_usage(root).free // 1024**2),
     )
     for name, reserved, free in values:
-        if reserved * count >= free:
+        if reserved >= free:
             raise RuntimeError(f"Shared training does not fit available {name}")
 
 
@@ -161,33 +162,44 @@ def _spawn(
     return proc
 
 
-def supervise_members(members, *, spawn, reap, pause, should_stop, stop) -> list[int]:
-    """Collect every member's exit without treating an ordinary failure as group cancellation."""
+def supervise_members(members, *, slots, spawn, reap, pause, should_stop, stop) -> list[int]:
+    """Run a frozen FIFO. Only a fully reaped supervisor frees its CPU slot."""
+    if not 1 <= slots <= len(members):
+        raise ValueError("Invalid shared slot count")
     running = {}
-    finished = {}
+    codes = [1] * len(members)
+    pending = iter(enumerate(members))
+
+    def fill(slot):
+        if should_stop():
+            return
+        item = next(pending, None)
+        if item is not None:
+            index, member = item
+            running[slot] = (index, spawn(index, member, slot))
+
     try:
-        for index, member in enumerate(members):
-            if should_stop():
-                break
-            running[index] = spawn(index, member)
+        for slot in range(slots):
+            fill(slot)
         while running and not should_stop():
-            for index, process in list(running.items()):
+            for slot, (index, process) in list(running.items()):
                 code = process.poll()
                 if code is None:
                     continue
                 reap(index)
-                finished[index] = code
-                del running[index]
+                codes[index] = code
+                del running[slot]
+                fill(slot)
             if running:
                 pause()
-        return [finished.get(index, 1) for index in range(len(members))]
+        return codes
     finally:
         if running:
             try:
-                stop(running.values())
+                stop([process for _, process in running.values()])
             finally:
                 errors = []
-                for index, process in running.items():
+                for index, process in running.values():
                     try:
                         reap(index, process)
                     except Exception as error:
@@ -210,7 +222,7 @@ def _run_allocation() -> int:
     if len(available_cpus) < document["cpu_limit"]:
         raise RuntimeError("Shared training received less CPU capacity than the allocation")
     cpus = available_cpus[:document["cpu_limit"]]
-    policy.validate_size(len(members), len(cpus))
+    slots = policy.slot_count(len(members), len(cpus))
     uids = [_FIRST_WORKER_UID + index for index in range(len(members))]
     if any(_owned_pids(uid) for uid in uids):
         raise RuntimeError("Shared training requires unused worker UIDs")
@@ -229,15 +241,15 @@ def _run_allocation() -> int:
     ]
     if len(set(capabilities)) != len(members) or any(not value for value in capabilities):
         raise ValueError("Shared training requires a distinct worker capability for each Attempt")
-    Path("/workspace").mkdir(exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="gradlab-allocation-", dir="/workspace"))
+    _WORKSPACE.mkdir(exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="gradlab-allocation-", dir=_WORKSPACE))
     root.chmod(0o711)
     shutdown_deadline = 0.0
     log_offsets = [0] * len(members)
 
-    def spawn(index, member):
-        print(f"shared training starting {member['run_id']}", flush=True)
-        return _spawn(member, uids[index], cpus[index::len(members)], root, capabilities[index])
+    def spawn(index, member, slot):
+        print(f"shared training starting {member['run_id']} slot={slot}", flush=True)
+        return _spawn(member, uids[index], cpus[slot::slots], root, capabilities[index])
 
     def publish_progress():
         for index, uid in enumerate(uids):
@@ -267,15 +279,16 @@ def _run_allocation() -> int:
                     process.kill()
                 process.wait(timeout=10)
         _reap_member(uid, grace_seconds=10)
+        print(f"shared training reaped {members[index]['run_id']}", flush=True)
 
     def pause():
         publish_progress()
         time.sleep(0.25)
 
     try:
-        _check_fit(policy, len(members), root)
+        _check_fit(policy, slots, len(members), root)
         codes = supervise_members(
-            members, spawn=spawn, reap=reap, pause=pause,
+            members, slots=slots, spawn=spawn, reap=reap, pause=pause,
             should_stop=lambda: interrupted, stop=stop,
         )
         publish_progress()

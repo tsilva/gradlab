@@ -28,8 +28,10 @@ Historical campaign recipes remain available in Git history.
 - Record the window's episode and clear counts, cumulative episode count,
   qualifying training step, seed, initialization, recipe and resolved-config
   hashes, exact source/runtime and hash-verifiable checkpoint identity.
-- Use the selected local GPU sequentially, one learner and one target level at
-  a time. Freeze finite transition, time and attempt bounds before admission.
+- Use the selected local GPU sequentially by default. An explicitly requested
+  shared batch can train independent levels concurrently up to its slot limit.
+  Each learner trains one target level. Refill released slots in batch order.
+  Freeze finite transition, time and attempt bounds before admission.
   When a level exhausts those bounds, retain its best evidence and unresolved
   status and proceed to the next level; campaign completion requires every
   included level to qualify.

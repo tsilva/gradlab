@@ -275,8 +275,12 @@ class RunSupervisor:
             from gradlab.direct_r2_access import DELIVERY_MARGIN_SECONDS
 
             deadline = parse_utc_datetime(os.environ["GRADLAB_DIRECT_R2_EXPIRES_AT"]).timestamp()
-            duration = int(self.manifest.compute["selected"]["max_duration_seconds"])
-            if deadline <= self.clock.time() + duration + DELIVERY_MARGIN_SECONDS:
+            # A queued member spends part of its existing allocation budget waiting.
+            if self.manifest.compute.get("shared_training"):
+                required_until = self._task_deadline()
+            else:
+                required_until = self.clock.time() + int(self.manifest.compute["selected"]["max_duration_seconds"])
+            if required_until is None or deadline <= required_until + DELIVERY_MARGIN_SECONDS:
                 raise ValueError("Direct R2 worker grant cannot cover training and delivery")
         accepted_manifest_keys = {
             f"runs/{self.manifest.run_id}/manifest.json",
@@ -2687,6 +2691,10 @@ class RunSupervisor:
 
     def _run(self) -> int:
         try:
+            if self.manifest.compute.get("shared_training"):
+                deadline = self._task_deadline()
+                if deadline is None or self.clock.time() >= deadline:
+                    raise TimeoutError("Shared Attempt exhausted its task budget before startup")
             self.validate_runtime()
             self.materialize()
         except BaseException as failure:
