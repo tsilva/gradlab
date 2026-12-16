@@ -1,0 +1,4 @@
+interface:
+  display_name: "gradlab: Discover Stories"
+  short_description: "Find shareable moments in saved training and evaluation results"
+  default_prompt: "Use $gradlab_discover-stories to rank stories from this completed run and its saved evaluations, with evidence and missing footage."

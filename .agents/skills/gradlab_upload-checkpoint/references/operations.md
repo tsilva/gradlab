@@ -83,18 +83,45 @@ publication.
    provenance, the retained journal, and the complete recoverable MLflow export
    when a source MLflow Run exists. Use the journal restore path only after
    verifying that the Run never had an MLflow record.
+   Before building, [stage existing evaluation evidence](#evaluation-evidence)
+   in the disposable archive copy. Never edit immutable source snapshots.
 3. Use an approved private Hugging Face dataset repository and a transport
    approved for the full archive size. Follow the applicable outbound approval
    policy for the archive, including its private destination. Reuse an existing
    archive only when its pinned revision is reachable and its restore receipt
    covers the exact Run and complete inventory, including the selected
-   Checkpoint. Otherwise upload the lossless `.tar.zst`, pin its Hub commit,
+   Checkpoint and the available evaluation evidence. Record any legacy
+   omissions and preserve pinned revisions. Otherwise upload the lossless `.tar.zst`, pin its Hub commit,
    download that revision, and verify a clean restore. Record the archive URL,
    revision, SHA-256, Checkpoint inventory, and restore receipt.
 4. Require the verified archive before the first public model write. If the
    source inventory, tracking export, private upload, or restore is blocked,
    keep the publication pending and preserve the source copies. Any later R2
    cleanup requires its own authorization.
+
+## Evaluation evidence
+
+For each compatible scored cohort keep the original reports, ordered action
+and reset seeds, delays, protocol, runtime and sampling settings, selection
+or held-out purpose, and any existing recordings, input traces and receipts.
+Review each file for private archive suitability. Keep secrets, ROMs and
+unrelated files out. Use the matched panel helper from the repo root before
+building, then compare its manifest and hashes after clean restore.
+
+```sh
+helper=.agents/skills/gradlab_discover-stories/scripts/evidence.py
+.venv/bin/python "$helper" "$SNAPSHOT" --scores "$SCORES" --deck "$DECK" \
+  --protocol "$PROTOCOL" --artifact "$REPLAY" --artifact "$TRACE"
+.venv/bin/python "$helper" "$RESTORE/gradlab" --verify
+```
+
+Repeat or omit --artifact according to the actual inventory. Keep the
+original association between file names, cases, checkpoints and hashes in
+the protocol or accompanying receipts. Record missing items explicitly.
+For other schemas retain native files and a SHA-256 inventory under a
+separate private snapshot directory and verify the restored inventory.
+A run without evaluations needs no fabricated panel or new evaluation.
+Keep evaluation evidence out of the public bundle by default.
 
 ## Publish a model on Hugging Face
 

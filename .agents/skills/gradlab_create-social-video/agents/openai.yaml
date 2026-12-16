@@ -1,0 +1,4 @@
+interface:
+  display_name: "gradlab: Create Social Video"
+  short_description: "Run checkpoints and edit new gameplay into a private Short"
+  default_prompt: "Use $gradlab_create-social-video to run the selected checkpoint or checkpoints and show a private Short with fresh gameplay, live inputs and Michael narration."

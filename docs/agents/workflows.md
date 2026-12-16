@@ -39,6 +39,8 @@ intent again before finishing as required by the specification policy.
 | Launch or follow this recipe/Run | `gradlab_launch-experiment`, launch/monitor path |
 | Fix or finish this failed workflow | `gradlab_launch-experiment`, repair mode within the request's bounds |
 | Evaluate these selected published Checkpoints | `gradlab_launch-experiment`, manual-evaluation path and requested list/result completion gate |
+| Find stories from a Mario dashboard level or saved results | [`gradlab_discover-stories`](../../.agents/skills/gradlab_discover-stories/SKILL.md), read-only story selection |
+| Turn a dashboard level or selected replays into a private Short or preview frame | [`gradlab_create-social-video`](../../.agents/skills/gradlab_create-social-video/SKILL.md), local draft only |
 | Evaluate a completed local source-overlay Run on its own host | `gradlab evaluate-local` with the recorded baseline and overlay receipts, exact checkpoint digest, and a private queue directory |
 | Tune this recipe's numeric PPO/A2C hyperparameters | `gradlab_autoresearch`, fixed training-only protocol |
 | Optimize architecture, rollout size, rewards, or another backend | Explicit experiment plan covering the requested axes |
@@ -83,7 +85,9 @@ an approved read-only storage route after checking that the allocation has
 released. This captures the Checkpoint bundles and verifies their coverage
 against the terminal receipts. Stage the retained metric journal in the
 snapshot and verify its segment inventory and event sequence against the
-terminal receipts. Then use `gradlab archive-run build --snapshot
+terminal receipts. For Checkpoint publication include [saved evaluation
+evidence](../../.agents/skills/gradlab_upload-checkpoint/references/operations.md#evaluation-evidence)
+in the private staging copy and verify it after restore. Then use `gradlab archive-run build --snapshot
 SNAPSHOT --mlflow-uri URI --output ARCHIVE` on the approved MLflow route to
 add the full tracking export. The archive is a Zstandard-compressed tar file
 with a SHA-256 manifest. The build preserves the original model ZIPs and their
@@ -107,15 +111,49 @@ digest, check SQLite integrity or validate the retained segment inventory, and
 replay or read the complete metric journal. Record the absence of an original
 MLflow Run in the receipt. An inaccessible MLflow Run still requires its export.
 
+### Private Hugging Face downloads
+
+For a dashboard-only request or a fresh HF-only social video, start with
+the discovery helper's `--pin-only` mode. Read the model card and locate the
+private archive URL for that exact Run. When linked, fetch it through the
+dedicated Runbox read service documented in the operator's access guide.
+Derive the dataset ID, file and commit from the pinned link. Use a fresh
+private staging directory and retain the download receipt.
+
+```sh
+service="$HOME/.config/runbox/huggingface-download"
+runbox --repo "$service" --profile huggingface-download check
+runbox --repo "$service" --profile huggingface-download run \
+  --workspace "$service/.internal/downloads/$JOB" -- hf download \
+  "$DATASET" "$FILE" --repo-type dataset --revision "$COMMIT"
+```
+
+Use a new job name and a clean, private edit directory. Verify the archive
+digest against the receipt. Inspect its manifest and check all members
+with the matching archive reader before using the evidence. Keep private
+weights, training journals and report data private. For a dashboard
+comparison pass `--root "$EDIT"` to discovery to isolate the fresh evidence.
+If the archive predates saved evaluation panels, inspect the verified Run
+history and public results. Distinguish training records from evaluation
+and never invent missing cases, actions or footage. For a video, follow
+[the fresh playback procedure](../../.agents/skills/gradlab_create-social-video/references/dashboard.md)
+even when a published replay is available. Record new episodes from one
+or more pinned checkpoints with local playback tools. Keep these separate
+from historical evaluation and publication. Do not fetch a ROM.
+Only use source material and tools authorized for the current edit.
+Report access or verification failures without credential fallbacks.
+Clean up disposable downloads after preserving pinned references and
+verification receipts. Never upload as part of story discovery.
+
 ### Credential-backed services
 
-The Hub domain client uses the actual publication credential resolver and installed
-SDK. It accepts identity, repository-file listing and explicit small-file/folder
+The standalone Hub profile uses Runvault with the actual publication credential
+resolver and installed SDK. It accepts identity, repository-file listing and explicit small-file/folder
 upload operations, returning sanitized summaries. Follow the applicable outbound
 approval policy for upload content and destination. Private notes, credential
 files and repository internals are excluded. Prepared private payloads stay
 within the explicitly selected payload scope. LFS/Xet transfers remain
-unsupported. No raw keys or cached-login fallback.
+unsupported for this profile. No raw keys or cached-login fallback.
 
 The [worker-access contract](training-vault.md) separates operator and
 supervisor capabilities. Supervisors survive client exit, own bounded sessions and

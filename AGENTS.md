@@ -76,6 +76,12 @@ Every package, including the forward env runtimes, follows the 24-hour `exclude-
 
 ## Agent skills
 
+### Social video
+
+A Mario dashboard URL plus a level alone invokes [$gradlab_create-social-video](.agents/skills/gradlab_create-social-video/SKILL.md) for a complete private Short. Run the selected checkpoint or checkpoints for fresh footage by default. For dashboard-based social videos use the [private Hugging Face download procedure](docs/agents/workflows.md#private-hugging-face-downloads) to retrieve the pinned source Run before choosing a story. Keep HF-only discovery isolated from previous local evidence.
+
+Use [$gradlab_discover-stories](.agents/skills/gradlab_discover-stories/SKILL.md) for a requested shortlist from saved training and evaluation evidence. Use [$gradlab_create-social-video](.agents/skills/gradlab_create-social-video/SKILL.md) for private replay edits and frame previews. Both are optional and separate from evaluation and publication.
+
 ### Issue tracker
 
 Issues are tracked in this repository's GitHub Issues. See `docs/agents/issue-tracker.md`.

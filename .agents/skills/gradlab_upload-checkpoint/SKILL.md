@@ -34,7 +34,9 @@ requires its own request and preserves the original `complete_local` outcome.
 
 Before publishing a new Checkpoint to Hugging Face, upload or reuse a private,
 lossless archive of its complete source Run and verify its restore from the
-pinned Hub revision. Follow the [Run archive procedure](references/operations.md#archive-the-source-run).
+pinned Hub revision. Preserve available evaluation reports, protocol, ordered
+seeds, input traces and replay evidence in the private archive and check them
+after restore. Follow the [Run archive procedure](references/operations.md#archive-the-source-run).
 
 For a visual or interactive Checkpoint going to a Hugging Face model
 repo, include a representative episode from the exact Policy as root `replay.mp4`

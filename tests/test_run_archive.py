@@ -21,6 +21,12 @@ def stage_snapshot(tmp_path: Path):
         archive.writestr("policy.pth", bytes(range(256)))
         archive.writestr("policy.optimizer.pth", b"optimizer bytes")
     digest = file_sha256(model)
+    metadata = json.dumps(
+        {
+            "checkpoint": {"step": 7, "sha256": digest},
+            "provenance": {"wandb_run_id": run_id, "attempt_id": "test", "goal_slug": "Level1-1"},
+        }
+    ).encode()
     checkpoint = CheckpointManifest(
         run_id=run_id,
         checkpoint_id=checkpoint_id(step=7, sha256=digest),
@@ -30,7 +36,7 @@ def stage_snapshot(tmp_path: Path):
         size_bytes=model.stat().st_size,
         public_url="https://example.test/model.zip",
         model_document_url="https://example.test/model.json",
-        model_document_sha256=hashlib.sha256(b"{}").hexdigest(),
+        model_document_sha256=hashlib.sha256(metadata).hexdigest(),
         recipe_document_url="https://example.test/recipe.json",
         recipe_document_sha256=hashlib.sha256(b"{}").hexdigest(),
         goal_sha256="4" * 64,
@@ -44,7 +50,7 @@ def stage_snapshot(tmp_path: Path):
     directory.mkdir(parents=True)
     original = directory / "model.zip"
     original.write_bytes(model.read_bytes())
-    (directory / "model.json").write_bytes(b"{}")
+    (directory / "model.json").write_bytes(metadata)
     (directory / "recipe.json").write_bytes(b"{}")
     atomic_write_json(directory / "manifest.json", checkpoint.to_dict())
     atomic_write_json(directory / "recovery-sidecar.json", {})
@@ -98,3 +104,49 @@ def test_changed_checkpoint_prevents_archive(tmp_path: Path):
     with pytest.raises(ValueError, match="original Checkpoint"):
         build_archive(snapshot, tracking_uri, output)
     assert not output.exists()
+
+
+def test_saved_panel_survives_private_archive(tmp_path, monkeypatch):
+    folder = Path(__file__).resolve().parents[1] / ".agents/skills/gradlab_discover-stories/scripts"
+    monkeypatch.syspath_prepend(str(folder))
+    from evidence import stage, verify
+    from dashboard import link
+
+    snapshot, model, uri, _ = stage_snapshot(tmp_path)
+    run_id = json.loads((snapshot / "public_index.json").read_bytes())["run_id"]
+    keys = dict(reset_seed=15, delay=0)
+    deck = tmp_path / "panel.json"
+    atomic_write_json(deck, dict(batches=[dict(action_seed=40, cases=[keys])]))
+    report = tmp_path / "result-evaluation.json"
+    ids = dict(run_id=run_id, attempt_id="test", level="Level1-1")
+    fingerprint = file_sha256(model)
+    atomic_write_json(
+        report,
+        dict(
+            **ids,
+            step=7,
+            checkpoint_sha256=fingerprint,
+            deck_sha256=file_sha256(deck),
+            episodes=1,
+            clears=1,
+            outcomes=[dict(action_seed=40, **keys, clear=True)],
+        ),
+    )
+    protocol = tmp_path / "procedure.txt"
+    protocol.write_text("Synthetic selection panel")
+    staged = stage(snapshot, [report], deck, protocol, [])
+    archive = tmp_path / "private.tar.zst"
+    build_archive(snapshot, uri, archive)
+    restored = tmp_path / "restored"
+    restore_archive(archive, restored)
+    root = restored / "gradlab"
+    assert verify(root, root / staged.relative_to(snapshot)) == verify(snapshot, staged)
+    pin = dict(
+        **ids,
+        row=dict(
+            checkpoint_sha256=fingerprint, training_steps="7", total_clears="1", total_episodes="1"
+        ),
+    )
+    result = link(pin, restored, snapshot=root)
+    assert Path(result["sources"]["steps"]["7"]["score"]).is_relative_to(root)
+    assert result["eval"][0]["report_sha256"] == file_sha256(report)
