@@ -997,6 +997,8 @@ class PlaybackWebServer:
                 if isinstance(self.runner, WebPlaybackRunner)
                 else (epoch, episode_id, step)
             )
+            if request.query.get("history") == "cursor":
+                args = (*args, True)
             result = await asyncio.to_thread(inspect, *args)
             if epoch != await asyncio.to_thread(self._runner_epoch):
                 raise ValueError("the Playback Session has been replaced")

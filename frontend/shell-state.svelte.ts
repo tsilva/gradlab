@@ -27,6 +27,7 @@ export const shellState = $state({
     runToFailureDisabled: true,
     takeoverVisible: false,
     takeoverDisabled: true,
+    takeoverTitle: "",
     handBack: false,
   },
   evidence: { text: "", title: "" },

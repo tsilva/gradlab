@@ -282,6 +282,9 @@ export function descriptorAvailability(
   if (!snapshot?.transition) {
     return { status: "not-yet-observed", message: "N/A" };
   }
+  if (snapshot.transition.action_source === "human" && descriptor.phase === "pre-action") {
+    return { status: "not-applicable", message: "Human input" };
+  }
   if (snapshot?.mode === "trajectory") {
     return { status: "not-recorded", message: "Not recorded for this transition." };
   }

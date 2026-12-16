@@ -14,6 +14,7 @@ PLAYER_PROCESSING_FEATURES = frozenset(
         "history",
         "observation",
         "policy",
+        "ppo-inspection",
         "raw",
         "reward-accounting",
         "rewards",

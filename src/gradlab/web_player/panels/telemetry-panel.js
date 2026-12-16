@@ -204,6 +204,16 @@ export function ordinal(value) {
 
 
 export function policyDecisionPresentation(snapshot, history, view) {
+  const transition = snapshot?.transition;
+  if (transition?.action_source === "human") {
+    return {
+      human: true,
+      action: transition.executed_action == null
+        ? "Unavailable"
+        : formatActionValue(transition.executed_action, snapshot),
+      step: transition.step,
+    };
+  }
   const point = selectedPoint(history, snapshot, view);
   const descriptor = descriptorFor("policy/distribution");
   const availability = descriptorAvailability(descriptor, { snapshot });

@@ -496,22 +496,37 @@
       >
       <button
         id="timeline-run-to-failure"
-        class="quiet timeline-debug"
+        class="quiet icon-only"
         type="button"
+        aria-label="Run to failure"
         hidden={!shellState.transport.runToFailureVisible}
         disabled={shellState.transport.runToFailureDisabled}
-        title="Run the policy until a life is lost or an episode fails"
-      >Run to failure</button>
+        title="Run to failure · Stops on life loss, failure, or a clear"
+      >
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m3 5 7 7-7 7m7-14 7 7-7 7M21 5v9m0 4v1" />
+        </svg>
+      </button>
       <button
         id="timeline-take-control"
-        class="quiet timeline-debug"
+        class="quiet icon-only"
         type="button"
+        aria-label={shellState.transport.handBack ? "Return to policy" : "Take control here"}
         hidden={!shellState.transport.takeoverVisible}
         disabled={shellState.transport.takeoverDisabled}
-        title={shellState.transport.handBack
-          ? "Keep this state and let the policy choose the next action"
-          : "Take control at the displayed frame and replace the steps after it"}
-      >{shellState.transport.handBack ? "Return to policy" : "Take control here"}</button>
+        title={shellState.transport.takeoverTitle}
+      >
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          {#if shellState.transport.handBack}
+            <use href="/assets/tabler-icons.svg#ti-brain"></use>
+          {:else}
+            <path d="M7 5h10q3 0 4 5l1 7c.4 3-2 4-4 2l-3-3H9l-3 3c-2 2-4.4 1-4-2l1-7q1-5 4-5Z" />
+            <path d="M6 10.5h4M8 8.5v4M15 12h.1M18 9h.1" />
+          {/if}
+        </svg>
+      </button>
       <button
         id="playback-settings-toggle"
         class="quiet icon-only"

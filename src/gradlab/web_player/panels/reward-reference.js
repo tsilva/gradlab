@@ -23,10 +23,16 @@ export function createRewardReference(snapshot, epoch) {
 
 export function rewardReferenceStore(storage, workspaceId) {
   const key = `gradlab-reward-reference-${workspaceId}`;
+  let previous, entries = [];
   const read = () => {
     try {
-      const entries = JSON.parse(storage.getItem(key) || "[]");
-      return Array.isArray(entries) ? entries : [];
+      const raw = storage.getItem(key) || "[]";
+      if (previous !== raw) {
+        const parsed = JSON.parse(raw);
+        entries = Array.isArray(parsed) ? parsed : [];
+        previous = raw;
+      }
+      return entries;
     } catch { return []; }
   };
   const save = reference => {

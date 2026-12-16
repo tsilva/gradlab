@@ -684,7 +684,11 @@ resuming as its cause without a matched uninterrupted continuation.
   times event activity fraction; delta rewards retain both because a firing can change several
   units. Required scientific selectors retain their exact series despite these suppression rules.
   Current fixed and delta event coefficients must be finite and nonzero.
-- The player's protocol-v8 Reward analysis ledger is local playback telemetry, not a W&B metric.
+- The player's Reward analysis timeline and protocol-v8+ ledger are local playback telemetry.
+  The line shows the final shaped reward at each displayed step. The positive and negative
+  bars group transformed impacts by sign, including unattributed reward and clipping adjustments.
+  Each component track has its own vertical scale. Episode totals use recorded returns even
+  when the chart is sampled or zoomed. Expand Accounting details for the ledger.
   It shows raw component values, multiplies each impact by the unit-interval reward scale,
   accounts for unattributed raw reward and per-transition clipping, and reports both signed
   contribution (`impact / abs(final reward)`) and absolute transformed activity share. Signed
@@ -1073,6 +1077,28 @@ are shown as unavailable, not zero; tiny nonzero values use scientific notation.
 The overlay uses the chart's recorded sample
 points and does not compute an episode return. These contributions describe discount
 accounting, not causal action credit. Episode return remains undiscounted reward accumulated through each step.
+
+## PPO Inspector in Playback
+
+These are local playback diagnostics with no additional logged metrics.
+For a compatible PPO episode the Inspector uses every recorded shaped reward
+from the selected decision, independently of chart sampling and the pinned
+reward reference. The displayed gap is `G(t) - V(t)`, the opposite sign of
+the Value estimate chart's prediction error. With the recipe's discount and
+GAE lambda, the one-step error is `δ(t) = r(t) + γ V(t+1) - V(t)`. Raw
+advantage is `A(t) = δ(t) + γ λ A(t+1)` and the critic target is `V(t) + A(t)`.
+At the end, continuation advantage is zero. Continuation value is zero at
+termination, the recorded bootstrap at truncation, or the latest pre-action
+prediction for provisional estimates. At λ = 1 the raw advantage equals the
+displayed gap, up to rounding.
+
+The simulator divides the trial probability of the sampled action by its
+recorded probability to get ratio `q`. Its policy loss is
+`-min(q A, clamp(q, 1 - ε, 1 + ε) A)`. The displayed value loss uses the
+squared difference between the target and the original prediction. Both
+are unweighted single-sample examples. Training may use different rollout
+boundaries, advantage normalization, updated value predictions, entropy
+regularization and minibatch reductions.
 
 ## Checkpoint Monitoring
 

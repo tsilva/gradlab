@@ -8,10 +8,7 @@
   import RewardBreakdown from "./RewardBreakdown.svelte";
   import Histogram from "./Histogram.svelte";
   import Namespace from "./Namespace.svelte";
-  import {
-    usesChartHistory,
-    chartHistoryBlock,
-  } from "../../src/gradlab/web_player/panels/chart-status.js";
+  import { chartHistoryBlock } from "../../src/gradlab/web_player/panels/chart-status.js";
   import { policyDecisionLayoutEnabled } from "../../src/gradlab/web_player/panels/telemetry-panel.js";
   let { definition, services } = $props();
   let context = $state.raw<any>({ snapshot: null, history: [], view: {} });
@@ -35,8 +32,15 @@
   ) {
     update(snapshot, history, view);
   }
+  function needsHistory(block: any) {
+    if (block.kind !== "reward-breakdown") return chartHistoryBlock(block);
+    return (
+      context.snapshot?.session?.reward_accounting?.status === "available" &&
+      !!context.snapshot?.trajectory?.episode_id
+    );
+  }
   let chart = $derived(context.view.chartStatus),
-    hasChart = $derived(usesChartHistory({ ...definition, type: "telemetry" }));
+    hasChart = $derived(definition.config.blocks.some(needsHistory));
   let decision = $derived(policyDecisionLayoutEnabled(definition));
   let empty = $derived(
     chart?.status === "idle" ||
@@ -82,7 +86,7 @@
           chart &&
           (chart.data === null ||
             (chart.status === "ready" && chart.data?.length === 0)) &&
-          chartHistoryBlock(block)}
+          needsHistory(block)}
         <div style={waiting ? "display:none" : "display:contents"}>
           {#if block.kind === "line"}<LineChart
               {block}

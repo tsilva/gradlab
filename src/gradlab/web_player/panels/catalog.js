@@ -49,6 +49,15 @@ export const PANEL_TYPES = Object.freeze({
     singleton: true,
     switchable: true,
   },
+  ppo: {
+    module: "./ppo.js",
+    minimum: { w: 3, h: 5 },
+    subscriptions: [],
+    processing: ["policy", "rewards", "ppo-inspection"],
+    frameKinds: [],
+    singleton: true,
+    switchable: true,
+  },
   telemetry: {
     module: "./telemetry-panel.js",
     minimum: { w: 2, h: 4 },
@@ -81,7 +90,8 @@ export const PANEL_TYPES = Object.freeze({
 const ALL_PANELS_LAYOUT = Object.freeze({
   game: { x: 0, y: 0, w: 8, h: 15, visible: true, window: "main" },
   controls: { x: 8, y: 0, w: 2, h: 15, visible: false, window: "main" },
-  policy: { x: 8, y: 0, w: 4, h: 15, visible: true, window: "main" },
+  policy: { x: 8, y: 0, w: 4, h: 8, visible: true, window: "main" },
+  ppo: { x: 8, y: 8, w: 4, h: 7, visible: true, window: "main" },
   observation: { x: 0, y: 15, w: 4, h: 7, visible: true, window: "main" },
   "step-reward": { x: 4, y: 15, w: 3, h: 7, visible: true, window: "main" },
   "episode-return": { x: 7, y: 15, w: 3, h: 7, visible: true, window: "main" },
@@ -99,17 +109,18 @@ const PAIRED_LAYOUT = Object.freeze({
   "game": { x: 0, y: 0, w: 8, h: 15, visible: true, window: "main" },
   "observation": { x: 8, y: 0, w: 4, h: 4, visible: true, window: "main" },
   "policy": { x: 8, y: 4, w: 4, h: 11, visible: true, window: "main" },
+  "ppo": { x: 6, y: 15, w: 6, h: 11, visible: true, window: "stats" },
   "step-reward": { x: 0, y: 0, w: 6, h: 8, visible: true, window: "stats" },
   "reward-table": { x: 6, y: 0, w: 6, h: 8, visible: true, window: "stats" },
   "value": { x: 0, y: 8, w: 6, h: 7, visible: true, window: "stats" },
   "episode-return": { x: 6, y: 8, w: 6, h: 7, visible: true, window: "stats" },
-  "reward-analysis": { x: 0, y: 15, w: 6, h: 8, visible: true, window: "stats" },
-  "events": { x: 6, y: 15, w: 2, h: 8, visible: true, window: "stats" },
-  "signals": { x: 8, y: 15, w: 4, h: 8, visible: true, window: "stats" },
-  "controls": { x: 8, y: 23, w: 4, h: 7, visible: false, window: "stats" },
-  "raw": { x: 0, y: 30, w: 12, h: 7, visible: false, window: "stats" },
-  "attribution": { x: 0, y: 37, w: 4, h: 15, visible: false, window: "stats" },
-  "cnn": { x: 4, y: 37, w: 8, h: 15, visible: false, window: "stats" },
+  "reward-analysis": { x: 0, y: 15, w: 6, h: 17, visible: true, window: "stats" },
+  "events": { x: 6, y: 26, w: 2, h: 6, visible: true, window: "stats" },
+  "signals": { x: 8, y: 26, w: 4, h: 6, visible: true, window: "stats" },
+  "controls": { x: 8, y: 32, w: 4, h: 7, visible: false, window: "stats" },
+  "raw": { x: 0, y: 39, w: 12, h: 7, visible: false, window: "stats" },
+  "attribution": { x: 0, y: 46, w: 4, h: 15, visible: false, window: "stats" },
+  "cnn": { x: 4, y: 46, w: 8, h: 15, visible: false, window: "stats" },
 });
 
 export const BUILTIN_PANEL_PRESETS = Object.freeze({
@@ -142,6 +153,11 @@ export const BUILTIN_PANEL_PRESETS = Object.freeze({
         { kind: "distribution", metric: "policy/distribution" },
       ],
     },
+  },
+  ppo: {
+    type: "ppo",
+    title: "PPO Inspector",
+    config: {},
   },
   value: {
     type: "telemetry",
@@ -267,7 +283,7 @@ export function telemetryPanelProcessing(config) {
     }
     if (block.kind === "reward-breakdown") {
       processing.add("reward-accounting");
-      if (block.scope !== "step") processing.add("history");
+      processing.add("history");
     }
     if (block.kind === "namespace-explorer") {
       processing.add(block.namespace === "reward-component" ? "reward-accounting" : "signals");

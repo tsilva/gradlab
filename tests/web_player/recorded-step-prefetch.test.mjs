@@ -107,3 +107,11 @@ test("pausing a demand read joined to prefetch suppresses cancellation errors", 
   assert.equal(await reading, null);
   assert.equal(buffer.cache.size, 0);
 });
+
+test("a manual seek never consumes a cursor-only speculative result", async () => {
+  const buffer = new RecordedStepPrefetch(async query => query.cursorOnly ? "cursor" : "full");
+  await buffer.ahead({ ...request(5), cursorOnly: true }, 5);
+  assert.equal(await buffer.read(request(5)), "full");
+  assert.equal(await buffer.read({ ...request(5), cursorOnly: true }), "cursor");
+  buffer.clear();
+});

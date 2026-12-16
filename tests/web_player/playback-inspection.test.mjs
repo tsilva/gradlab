@@ -147,6 +147,24 @@ test('obsolete decode guards fail on a new seek, demand change, episode replacem
   assert.equal(h.frames.every(frame => !frame.isCurrent()), true);
 });
 
+test('opening Stats after a seek picks up the inspected step from the same episode', async () => {
+  const player = harness(), stats = harness({ windowId: 'stats' });
+  await player.inspection.admitSnapshot(snapshot(100));
+  await player.inspection.selectStep(41);
+  player.messages.length = 0;
+  await stats.inspection.admitSnapshot(snapshot(100));
+  await stats.inspection.admitSnapshot(snapshot(100));
+  assert.equal(stats.messages.length, 1);
+  const [request] = stats.messages;
+  player.inspection.receivePeer({ ...request, episode_id: 'other' });
+  assert.equal(player.messages.length, 0);
+  player.inspection.receivePeer(request);
+  assert.equal(player.messages[0].target, 'stats');
+  stats.inspection.receivePeer(player.messages[0]);
+  assert.equal(stats.inspection.view.snapshot.transition.step, 41);
+  assert.deepEqual(stats.commands, []);
+});
+
 test('peer cursor, live and frame routing preserve isolation and do not feed back or pause', async () => {
   const h = harness();
   await h.inspection.admitSnapshot(snapshot(100, { run_state: 'playing' }));

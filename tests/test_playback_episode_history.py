@@ -157,6 +157,17 @@ def test_sequential_inspection_reuses_overlapping_history_rows(tmp_path, monkeyp
         assert reads == list(range(129, 193))
         assert next_page[:64] == first_page[64:]
         assert len(runner._inspection_history[3]) == 128
+        # Sequential playback crosses a page boundary with only the requested
+        # image read. Manual inspection retains its full page and cache.
+        cached = runner._inspection_history
+        reads.clear()
+        for step in (128, 129):
+            cursor = runner.inspect_recorded_step(episode, step, cursor_only=True)
+            assert cursor["points"] == [next_page[step - 65]]
+            assert cursor["snapshot"]["transition"]["step"] == step
+            assert cursor["frames"]
+        assert reads == [128, 129]
+        assert runner._inspection_history is cached
     finally:
         runner.stop()
 
@@ -274,6 +285,11 @@ def test_isolated_worker_inspects_recorded_steps_and_survives_stale_requests(tmp
         )
         assert result["snapshot"]["transition"]["step"] == 1
         assert result["frames"]
+        cursor = host.inspect_recorded_step(
+            live["session_epoch"], live["trajectory"]["episode_id"], 1, cursor_only=True
+        )
+        assert cursor["points"] == result["points"][:1]
+        assert cursor["frames"] == result["frames"]
         initial = host.inspect_recorded_step(
             live["session_epoch"], live["trajectory"]["episode_id"], 0
         )
@@ -367,6 +383,13 @@ def test_recorded_step_http_is_authenticated_and_rejects_stale_sessions(tmp_path
                     assert result["snapshot"]["transition"]["step"] == 1
                     assert result["frames"]
                     assert response.headers["Cache-Control"] == "no-store"
+                params["history"] = "cursor"
+                async with client.get(url, params=params, headers=headers) as response:
+                    assert response.status == 200
+                    cursor = await response.json()
+                    assert len(result["points"]) == 2
+                    assert cursor["points"] == result["points"][:1]
+                    assert cursor["frames"] == result["frames"]
                 params["epoch"] = 999
                 async with client.get(url, params=params, headers=headers) as response:
                     assert response.status == 400

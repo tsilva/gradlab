@@ -4,6 +4,7 @@ import { RecordedStepPrefetch } from './recorded-step-prefetch.js';
 import { SynchronizedPresentation } from './synchronized-presentation.js';
 
 const RUNNING_STATES = new Set(["playing", "stepping", "continuing"]);
+const INSPECTION_POINTS = 128;
 
 export function hasIndependentInference(snapshot) {
   return snapshot?.driver === "policy"
@@ -55,14 +56,16 @@ export function createPlaybackInspection({
   }
   function read() {
     if (!view) {
-      const retainedSnapshots = [...state.snapshots.values()].filter(snapshot => episodeForSnapshot(snapshot) === state.retainedEpisode);
+      const trajectory = state.liveSnapshot?.trajectory;
+      const retainedSnapshots = trajectory?.imported || (trajectory?.episode_id && trajectory.transitions > 0)
+        ? [] : [...state.snapshots.values()].filter(snapshot => episodeForSnapshot(snapshot) === state.retainedEpisode);
       view = Object.freeze({
         snapshot: state.snapshot, liveSnapshot: state.liveSnapshot,
         sessionEpoch: state.sessionEpoch, rgbEnabled: state.rgbEnabled,
         inspectionSequence: state.inspectionSequence, replayingInspection: state.replayingInspection,
-        seekingStep: state.seekingStep, history: Object.freeze([...state.history]),
-        currentHistory: Object.freeze([...currentEpisodeHistory()]),
-        range: freeze(episodeStepRange(state.liveSnapshot?.trajectory, retainedSnapshots)),
+        seekingStep: state.seekingStep, history: Object.freeze(state.history),
+        currentHistory: Object.freeze(currentEpisodeHistory()),
+        range: freeze(episodeStepRange(trajectory, retainedSnapshots)),
         eventPoints: Object.freeze([...state.eventOverview.buckets.values()].map(point => freeze({ ...point }))),
         canReplay: canReplayInspection(), running: playbackIsRunning(),
       });
@@ -139,14 +142,20 @@ export function createPlaybackInspection({
   function ingestHistoryPoint(point) {
     if (!point || !Number.isFinite(Number(point.sequence))) return false;
     if (Number(point.episode) === state.retainedEpisode) state.eventOverview.append(point);
+    // Keep the immutable history reference stable between live updates. Replay
+    // cursor changes alone must not trigger another chart history request.
+    if (!state.history.length || Number(point.sequence) > Number(state.history.at(-1).sequence)) {
+      state.history = [...state.history, freeze(point)].slice(-state.historyLimit);
+      return true;
+    }
     const key = historyKey(point);
     const index = state.history.findIndex((candidate) => historyKey(candidate) === key);
     if (index >= 0) {
+      state.history = state.history.slice();
       state.history[index] = freeze({ ...state.history[index], ...point });
       return true;
     }
-    state.history.push(freeze(point));
-    state.history = normalizedHistory(state.history);
+    state.history = normalizedHistory([...state.history, freeze(point)]);
     return true;
   }
 
@@ -158,6 +167,8 @@ export function createPlaybackInspection({
   }
 
   function pruneRetainedTrace(preserveSequence = state.inspectionSequence) {
+    if (state.snapshots.size <= state.historyLimit &&
+        (state.inspectionSequence === null || state.snapshots.has(Number(state.inspectionSequence)))) return;
     const sequences = [...state.snapshots.keys()].sort((a, b) => a - b);
     const remove = sequences
       .filter(
@@ -212,6 +223,11 @@ export function createPlaybackInspection({
       state.liveSnapshot = null;
       stopInspectionReplay({ render: false });
       state.inspectionSequence = null;
+    }
+    // A newly opened Stats tab missed the last seek while playback was paused.
+    if (state.windowId === "stats" && episodeId && episodeId !== state.recordedEpisodeId) {
+      peer({ type: "inspection-cursor-request", source: state.windowId, target: "main",
+        session_epoch: state.sessionEpoch, episode_id: episodeId });
     }
     state.retainedEpisode = episode;
     state.recordedEpisodeId = episodeId;
@@ -319,7 +335,7 @@ export function createPlaybackInspection({
       .filter((item) => item.blob);
   }
 
-  function broadcastInspection(sequence) {
+  function broadcastInspection(sequence, incremental = false, target = undefined) {
     if (sequence === null) {
       peer({
         type: "inspection-cursor",
@@ -338,7 +354,9 @@ export function createPlaybackInspection({
       sequence: Number(sequence),
       snapshot,
       frames: inspectionFrames(sequence),
-      points: state.inspectionHistory,
+      target,
+      incremental,
+      points: incremental ? state.inspectionHistory?.slice(-1) : state.inspectionHistory,
       source: state.windowId,
     });
   }
@@ -434,7 +452,7 @@ export function createPlaybackInspection({
       if (disposed || selection !== cursorGeneration || Number(state.inspectionSequence) !== numericSequence) return;
       scheduleInspectionFrameRequest(numericSequence, missing);
     }).catch(error => { if (selection === cursorGeneration) reportError(error); });
-    if (announce) broadcastInspection(numericSequence);
+    if (announce) broadcastInspection(numericSequence, preserveReplay);
   }
 
   function inspectSequence(sequence) {
@@ -455,16 +473,45 @@ export function createPlaybackInspection({
     setInspectionCursor(sequence);
   }
 
-  const recordedStepPrefetch = new RecordedStepPrefetch((request, options) => fetchStep({ ...request, rgbEnabled: state.rgbEnabled }, options));
+  // Eight compact reads cover about a quarter second at 30 FPS, still under
+  // the existing byte cap and with only one speculative request in flight.
+  const recordedStepPrefetch = new RecordedStepPrefetch(
+    (request, options) => fetchStep({ ...request, rgbEnabled: state.rgbEnabled }, options),
+    { limit: 8 },
+  );
   const recordedStepReader = new RecordedStepReader(request => recordedStepPrefetch.read(request), {
     onInvalidate: () => recordedStepPrefetch.clear(),
   });
 
   function recordedFrames(result) {
-    return result.frames.map(({ kind, generation, png }) => ({
-      kind, generation,
-      blob: new Blob([Uint8Array.from(atob(png), (character) => character.charCodeAt(0))], { type: "image/png" }),
-    }));
+    return result.frames.map(({ kind, generation, png }) => {
+      const binary = atob(png);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      return { kind, generation, blob: new Blob([bytes], { type: "image/png" }) };
+    });
+  }
+
+  function prefetchReplay(step) {
+    const trajectory = state.liveSnapshot?.trajectory;
+    if (!trajectory?.episode_id || step > trajectory.last_step) return;
+    void recordedStepPrefetch.ahead({
+      epoch: state.sessionEpoch, episode_id: trajectory.episode_id, step, cursorOnly: true,
+    }, trajectory.last_step);
+  }
+
+  function inspectionPoints(points, incremental) {
+    if (!Array.isArray(points)) return null;
+    if (!incremental || points.length !== 1 || !state.inspectionHistory) return freeze(points);
+    const next = points[0];
+    // A manual seek can include future steps. Keep only the contiguous prefix
+    // ending immediately before this sample, including on a synchronized peer.
+    const previous = state.inspectionHistory.findLastIndex(point =>
+      point.episode === next.episode && point.step === next.step - 1);
+    if (previous < 0) return freeze(points);
+    const history = state.inspectionHistory.slice(Math.max(0, previous + 2 - INSPECTION_POINTS), previous + 1);
+    history.push(freeze(next));
+    return Object.freeze(history);
   }
 
   async function inspectStep(step, { preserveReplay = false } = {}) {
@@ -491,17 +538,18 @@ export function createPlaybackInspection({
     const epoch = state.sessionEpoch;
     const episodeId = trajectory.episode_id;
     state.seekingStep = step;
-    publish();
+    // A prefetched replay tick commits almost immediately. Avoid rendering
+    // the old frame and all its panels again for the transient busy state.
+    if (preserveReplay) view = null;
+    else publish();
     try {
-      const result = await recordedStepReader.read({ epoch, episode_id: episodeId, step });
+      const result = await recordedStepReader.read({ epoch, episode_id: episodeId, step, cursorOnly: preserveReplay });
       if (!result || disposed || selection !== cursorGeneration || epoch !== state.sessionEpoch || episodeId !== state.liveSnapshot?.trajectory?.episode_id) return;
       state.seekingStep = null;
-      state.inspectionHistory = freeze(result.points);
+      state.inspectionHistory = inspectionPoints(result.points, preserveReplay);
       const frames = recordedFrames(result);
       setInspectionCursor(result.snapshot.sequence, { snapshot: result.snapshot, frames, preserveReplay });
-      if (preserveReplay && state.replayingInspection) {
-        void recordedStepPrefetch.ahead({ epoch, episode_id: episodeId, step: step + 1 }, trajectory.last_step);
-      }
+      if (preserveReplay && state.replayingInspection) prefetchReplay(step + 1);
     } catch (error) {
       if (disposed || selection !== cursorGeneration) return;
       state.seekingStep = null;
@@ -831,7 +879,12 @@ export function createPlaybackInspection({
   function receivePeer(message) {
     if (disposed || message.source === state.windowId || Number(message.session_epoch || 0) !== state.sessionEpoch
         || (message.target && message.target !== state.windowId)) return;
-    if (message.type === 'inspection-cursor') {
+    if (message.type === 'inspection-cursor-request') {
+      if (state.windowId === 'main' && message.source === 'stats'
+          && message.episode_id === state.recordedEpisodeId && state.inspectionSequence !== null) {
+        broadcastInspection(state.inspectionSequence, false, message.source);
+      }
+    } else if (message.type === 'inspection-cursor') {
       if (Number(message.episode) !== state.retainedEpisode) return;
       if (message.sequence === null) { returnToLive({ announce: false }); return; }
       if (!message.snapshot || Number(message.snapshot.sequence) !== Number(message.sequence)
@@ -839,7 +892,7 @@ export function createPlaybackInspection({
           || Number(message.episode) !== episodeForSnapshot(message.snapshot)) return;
       recordedStepReader.invalidate();
       state.seekingStep = null;
-      state.inspectionHistory = Array.isArray(message.points) ? freeze(message.points) : null;
+      state.inspectionHistory = inspectionPoints(message.points, message.incremental);
       setInspectionCursor(Number(message.sequence), { announce: false, snapshot: message.snapshot,
         frames: Array.isArray(message.frames) ? message.frames : [] });
     } else if (message.type === 'inspection-frame-request') {

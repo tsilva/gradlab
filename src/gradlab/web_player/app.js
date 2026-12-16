@@ -32,6 +32,7 @@ import { PanelManager } from "../../../frontend/panel-manager.ts";
 import { PanelHost } from "../../../frontend/panel-host.svelte.ts";
 import {
   DEFAULT_GRID_CELL_HEIGHT,
+  expandedInputRows,
   viewportGridCellHeight,
 } from "./panels/layout-sizing.js";
 import { mountTrajectoryControls } from "./trajectory-controls.js";
@@ -162,7 +163,15 @@ function subscriptions() {
 
 function processing() {
   const features = new Set(panelProcessing(state.layout, processingPanels()));
-  if (state.windowId === "main") features.add("rewards");
+  if (state.windowId === "main") {
+    features.add("rewards");
+    // A paused cursor can be shared with Stats after the decision was made.
+    const inspector = state.layout?.panels.ppo;
+    if (inspector?.enabled && inspector.placement.visible &&
+        inspector.placement.window === STATS_WINDOW_ID && !panelSuspended("ppo")) {
+      features.add("ppo-inspection");
+    }
+  }
   return [...features];
 }
 
@@ -648,6 +657,7 @@ function panelView() {
     chartHistory: chart.data,
     chartHoverStep: chartHover?.step ?? null,
     chartStatus: chart,
+    rewardHead: inspection.view.liveSnapshot,
     rewardReference: rewardReferences.get(inspection.view.snapshot, inspection.view.sessionEpoch),
     chartRange: chart.range,
     inspection: inspection.view.inspectionSequence !== null,
@@ -669,8 +679,9 @@ function hideGoExploreValuePanel(snapshot) {
 const inspection = createPlaybackInspection({
   windowId, command, send,
   peer: message => workspaceChannel?.postMessage(message),
-  async fetchStep({ epoch, episode_id, step, rgbEnabled }, { signal } = {}) {
+  async fetchStep({ epoch, episode_id, step, rgbEnabled, cursorOnly }, { signal } = {}) {
     const query = new URLSearchParams({ epoch, episode_id, step });
+    if (cursorOnly) query.set("history", "cursor");
     if (rgbEnabled === false) query.set("rgb", "off");
     const response = await fetch(`/api/playback/recorded-step?${query}`, {
       signal, headers: { Authorization: `Bearer ${token}` },
@@ -819,6 +830,12 @@ function updateTimelinePlaybackControl() {
     runToFailureDisabled: !state.hasControl || !paused
       || (session.awaiting_next_episode && (!session.can_start_next_episode || live?.trajectory?.enabled)),
     takeoverVisible: Boolean(debug?.rewind_available || (debug && human)),
+    takeoverTitle: !state.hasControl ? "Another window has control"
+      : !paused ? "Pause playback to take control"
+        : inspection.view.seekingStep !== null ? "Waiting for the selected step"
+          : handBack ? "Return to policy · Keep this state and stay paused"
+            : canTakeover ? "Take control here · Replace the steps after this frame"
+              : "Rewind to a step before the episode ended to take control",
     takeoverDisabled: !state.hasControl || !paused || inspection.view.seekingStep !== null
       || (!handBack && !canTakeover),
   });
@@ -876,8 +893,9 @@ function renderSnapshot() {
       showToast(snapshot.status_message, snapshot.run_state === "paused" && /error|expired|unsupported|no configured/i.test(snapshot.status_message));
     }
   }
-  panelRuntime.renderSnapshot(snapshot, panelView());
-  playbackSettings?.render(snapshot, panelView());
+  const view = panelView();
+  panelRuntime.renderSnapshot(snapshot, view);
+  playbackSettings?.render(snapshot, view);
   fitGridToViewport();
   renderTimeline();
 }
@@ -1001,7 +1019,7 @@ function fitGridToViewport() {
       ? 0
       : timeline.getBoundingClientRect().height,
     rows: maxPanelRow(),
-    maxFillRows: state.windowId === STATS_WINDOW_ID ? 23 : undefined,
+    maxFillRows: state.windowId === STATS_WINDOW_ID ? 32 : undefined,
   });
   if (nextCellHeight !== gridCellHeight) {
     gridCellHeight = nextCellHeight;
@@ -1023,6 +1041,20 @@ function syncGridNodes(nodes = null) {
     placement.w = Number(node.w || placement.w);
     placement.h = Number(node.h || placement.h);
   });
+  // Project the expanded view without changing saved placements or game sizing.
+  const dashboard = $("#dashboard");
+  const input = dashboard.querySelector('.grid-stack-item[data-panel="observation"]');
+  const policy = dashboard.querySelector('.grid-stack-item[data-panel="policy"]');
+  const inspector = dashboard.querySelector('.grid-stack-item[data-panel="ppo"]')?.gridstackNode;
+  const last = inspector && inspector.y + inspector.h === maxPanelRow() ? inspector : null;
+  const rows = expandedInputRows(input?.gridstackNode, policy?.gridstackNode, PANEL_TYPES.telemetry.minimum.h, last);
+  dashboard.classList.toggle("ppo-sidebar", Boolean(rows && last && rows.policyTop + rows.policyHeight === last.y + last.h));
+  dashboard.classList.toggle("input-sidebar", Boolean(rows));
+  if (rows) {
+    dashboard.style.setProperty("--expanded-input-rows", rows.height);
+    dashboard.style.setProperty("--expanded-policy-top", rows.policyTop);
+    dashboard.style.setProperty("--expanded-policy-rows", rows.policyHeight);
+  }
 }
 
 function persistLayout({ announce = true } = {}) {
@@ -1539,7 +1571,7 @@ function bindWorkspaceSync() {
       } else if (message.type === "reward-reference" && desktopWorkspace && message.value) {
         localStorage.setItem(`gradlab-reward-reference-${workspaceId}`, message.value);
         panelRuntime?.renderHistory(currentEpisodeHistory(), inspection.view.snapshot, panelView());
-      } else if (["inspection-cursor", "inspection-frame-request", "inspection-frame"].includes(message.type)) {
+      } else if (["inspection-cursor", "inspection-cursor-request", "inspection-frame-request", "inspection-frame"].includes(message.type)) {
         inspection.receivePeer(message);
       } else if (message.type === "window-closing" && state.windowId === "main") {
         setTimeout(() => {

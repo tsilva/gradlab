@@ -28,6 +28,12 @@ refreshes the existing instances at the current cursor. Other windows retain the
 own demand; required trajectory and reward recording continues. Diagnostics not
 computed during fullscreen remain missing in recorded history.
 
+The singleton PPO Inspector reads the selected snapshot's `ppo` diagnostic.
+The live runner indexes recorded rewards and predictions and computes return
+and GAE backward on demand. A new accepted step invalidates provisional
+calculations. No chart subscription or extra inference is needed. The trial
+probability is component state scoped to the episode and decision.
+
 Telemetry configuration is a list of visualization blocks:
 
 - `stats`: current or selected-transition values for multiple metrics.
@@ -126,6 +132,13 @@ separate for selected-step values and action frequencies; never compute statisti
 from display samples. `setChartRange` synchronizes zoom and `inspectStep` seeks an
 original recorded step. History is already filtered to the active episode. Panels render
 the supplied selected snapshot; controls intentionally read the live snapshot.
+
+Manual seeks load a bounded inspection page. During sequential replay the
+recorded-step endpoint accepts `history=cursor` to return only the selected
+point with its exact snapshot and frames. The Player and synchronized windows
+keep up to 128 consecutive points through that cursor. A discontinuity starts
+a new window. Use recorded episode summaries for cumulative statistics and
+the shared chart history for plots that need the full episode or a zoom range.
 
 Add a visualization metric by adding a descriptor. Add a reusable visualization
 shape by extending telemetry block validation, the editor, and the generic

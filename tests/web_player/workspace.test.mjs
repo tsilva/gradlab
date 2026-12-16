@@ -52,7 +52,7 @@ test("default workspace is a v8 editable all-panels view without redundant contr
     x: 8,
     y: 0,
     w: 4,
-    h: 15,
+    h: 8,
     visible: true,
     window: "main",
   });
@@ -302,7 +302,7 @@ test("reward breakdown defaults missing scope to episode-to-cursor", () => {
   );
 });
 
-test("paired workspace keeps game, Input and Action decision in the main window", () => {
+test("paired workspace puts PPO Inspector in Stats and restores Action decision", () => {
   const workspace = createDefaultWorkspace({ paired: true });
   assert.deepEqual(workspace.panels.game.placement, {
     x: 0, y: 0, w: 8, h: 15, visible: true, window: "main",
@@ -313,10 +313,32 @@ test("paired workspace keeps game, Input and Action decision in the main window"
   assert.deepEqual(workspace.panels.policy.placement, {
     x: 8, y: 4, w: 4, h: 11, visible: true, window: "main",
   });
+  assert.deepEqual(workspace.panels.ppo.placement, {
+    x: 6, y: 15, w: 6, h: 11, visible: true, window: "stats",
+  });
   for (const [id, panel] of Object.entries(workspace.panels)) {
     if (["game", "observation", "policy"].includes(id)) continue;
     assert.equal(panel.placement.window, "stats", id);
     assert.equal(panel.placement.visible, !["controls", "raw", "attribution", "cnn"].includes(id), id);
+  }
+});
+
+test("PPO respects the workspace and does not add chart demand", () => {
+  for (const paired of [true, false]) {
+    const old = createDefaultWorkspace({ paired });
+    if (paired) {
+      for (const id of ["events", "signals"]) Object.assign(old.panels[id].placement, { y: 15, h: 17 });
+    }
+    const policy = old.panels.policy.placement;
+    delete old.panels.ppo;
+    policy.h = 15 - policy.y;
+    const migrated = normalizeWorkspace(old, { paired });
+    assert.deepEqual(migrated.panels, createDefaultWorkspace({ paired }).panels);
+    assert.deepEqual(panelProcessing(migrated, ["ppo"]), ["policy", "rewards", "ppo-inspection"]);
+    policy.w = 3;
+    const custom = normalizeWorkspace(old, { paired });
+    assert.equal(custom.panels.ppo.placement.visible, paired);
+    assert.deepEqual(custom.panels.policy.placement, policy);
   }
 });
 
@@ -403,4 +425,24 @@ test("reward table migrates next to a moved chart and remains independently conf
   assert.deepEqual(normalizeWorkspace(migrated).panels["reward-table"].config.blocks, [{ kind: "reward-table" }]);
   assert.deepEqual(new Set(panelProcessing(migrated, ["reward-table"])),
     new Set(["history", "rewards", "policy", "critic-calibration"]));
+});
+
+test("move the old PPO sidebar into either original Stats layout without overlap", () => {
+  for (const h of [8, 17]) {
+    const layout = createDefaultWorkspace({ paired: true });
+    layout.panels.policy.placement.h = 5;
+    layout.panels.ppo.placement = { x: 8, y: 9, w: 4, h: 6, visible: true, window: "main" };
+    for (const id of ["reward-analysis", "events", "signals"]) {
+      Object.assign(layout.panels[id].placement, { y: 15, h });
+    }
+    const normalized = normalizeWorkspace(layout, { paired: true });
+    assert.deepEqual(normalized.panels, createDefaultWorkspace({ paired: true }).panels);
+    assert.deepEqual(normalizeWorkspace(normalized, {paired:true}), normalized);
+    layout.panels.events.placement.h = 7;
+    const custom = normalizeWorkspace(layout, { paired: true });
+    assert.equal(custom.panels.events.placement.h, 7);
+    assert.equal(custom.panels.ppo.placement.y, 15 + h);
+    layout.panels.ppo.placement.window = "detached";
+    assert.equal(normalizeWorkspace(layout, {paired:true}).panels.ppo.placement.window, "detached");
+  }
 });

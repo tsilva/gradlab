@@ -389,6 +389,14 @@ class PlaybackLoader:
                 "playback": int(artifact_config.frame_skip),
             },
         }
+        train_config = recipe.get("train_config") if isinstance(recipe, Mapping) else None
+        if effective_mode == "training" and isinstance(train_config, Mapping):
+            shape = train_config.get("reward_shape")
+            if isinstance(shape, str) and shape:
+                contract_details["reward_shape"] = shape
+        checkpoint_step = getattr(source, "checkpoint_step", None)
+        if isinstance(checkpoint_step, int) and checkpoint_step > 0:
+            contract_details["checkpoint_step"] = checkpoint_step
         termination_source = effective_mode
         if not self.explicit_seed:
             if not isinstance(recipe, Mapping):

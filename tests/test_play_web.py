@@ -3195,3 +3195,29 @@ def test_policy_recording_retains_scalar_diagnostics_without_subscribers(recordi
     runtime.decide.assert_called_once()
     assert runtime.decide.call_args.kwargs["include_diagnostics"] is (recording or seeking)
     assert session._advance.call_args.kwargs["decision"] is decision
+
+
+def test_mario_reward_timeline_uses_materialized_coefficients():
+    reward = {
+        "reward_mode": "additive",
+        "reward_scale": 0.5,
+        "time_penalty": 0.001,
+        "death_penalty": 12,
+        "progress_reward_scale": 2,
+        "terminal_reward": 50,
+    }
+    config = {"task": {"id": "mario", "reward": reward}}
+    assert reward_accounting_contract(config)["mario"] == {
+        "native_reward": False,
+        "progress_reward": 2,
+        "time_penalty": 0.001,
+        "death_penalty": 12,
+        "score_reward": False,
+        "completion_reward": 0,
+    }
+    reward.update(reward_mode="score", progress_reward_boost_scale=1)
+    contract = reward_accounting_contract(config)["mario"]
+    assert contract["score_reward"] is True
+    assert contract["progress_reward"] is None
+    reward["reward_mode"] = "bounded"
+    assert "mario" not in reward_accounting_contract(config)

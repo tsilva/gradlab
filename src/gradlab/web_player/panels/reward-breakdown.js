@@ -5,8 +5,16 @@ const COMPONENT_ORDER = Object.freeze([
   "progress_reward",
   "score_reward",
   "completion_reward",
-  "death_penalty",
   "time_penalty",
+  "death_penalty",
+  "kill_reward",
+  "hit_reward",
+  "damage_reward",
+  "health_reward",
+  "armor_reward",
+  "weapon_reward",
+  "ammo_reward",
+  "weapon_hold_reward",
 ]);
 
 const COMPONENT_LABELS = Object.freeze({
@@ -18,6 +26,14 @@ const COMPONENT_LABELS = Object.freeze({
   completion_reward: "Completion",
   death_penalty: "Death penalty",
   time_penalty: "Time penalty",
+  kill_reward: "Kills",
+  hit_reward: "Hits",
+  damage_reward: "Damage",
+  health_reward: "Health",
+  armor_reward: "Armor",
+  weapon_reward: "Weapon",
+  ammo_reward: "Ammo",
+  weapon_hold_reward: "Weapon held",
   unattributed: "Unattributed task reward",
   clip_adjustment: "Clip adjustment",
 });
@@ -35,9 +51,12 @@ function selectedPoint(history, snapshot, view) {
   const retained = history.find(
     (point) => Number(point?.sequence) === Number(sequence),
   );
-  if (retained) return retained;
+  if (retained && (retained.reward_raw != null || retained.reward_accounting_error)) return retained;
+  // Stats may have been closed when the live history point was sent.
+  const recorded = view?.chartHistory?.find(point => point.sequence === sequence);
+  if (recorded) return recorded;
   const transition = snapshot?.transition;
-  if (!transition || Number(transition.sequence) !== Number(sequence)) return null;
+  if (!transition || Number(transition.sequence) !== Number(sequence)) return retained ?? null;
   return {
     sequence: transition.sequence,
     episode: transition.episode,
@@ -357,4 +376,53 @@ export function signedContributionLabel(value) {
 
 export function magnitudeShareLabel(value) {
   return !Number.isFinite(value) ? "N/A" : `${value < 0 ? "-" : ""}${percentageMagnitude(value)}%`;
+}
+
+// Chart history may be sampled. Only use it for individual transitions, never
+// sum samples to obtain an episode return or infer how many events occurred.
+export function rewardTimeline(points, contract) {
+  const lanes = new Map();
+  const samples = [];
+  for (const point of points) {
+    const ledger = pointLedger(point, contract);
+    if (ledger.error) return { error: `Step ${point.step}: ${ledger.error}` };
+    let gain = 0, cost = 0;
+    const values = { net: ledger.final };
+    const epsilon = tolerance(ledger.entries.reduce((n, entry) => n + Math.abs(entry.impact), 0));
+    for (const entry of ledger.entries) {
+      // Ignore roundoff in transform/residual lanes, never in real components.
+      if (entry.kind !== "component" && Math.abs(entry.impact) <= epsilon) continue;
+      values[entry.id] = entry.impact;
+      gain += Math.max(0, entry.impact);
+      cost += Math.min(0, entry.impact);
+      if (!lanes.has(entry.id)) {
+        const rate = contract.mario?.[entry.id];
+        const unit = Number.isFinite(rate) ? rate * contract.reward_scale : null;
+        lanes.set(entry.id, {
+          id: entry.id, label: entry.label, unit,
+          enabled: rate == null ? null : Boolean(rate), min: 0, max: 0,
+        });
+      }
+      const lane = lanes.get(entry.id);
+      lane.min = Math.min(lane.min, entry.impact);
+      lane.max = Math.max(lane.max, entry.impact);
+    }
+    samples.push({ step: point.step, values, gain, cost });
+  }
+  const active = [], inactive = [];
+  for (const id of [...COMPONENT_ORDER, "unattributed", "clip_adjustment"]) {
+    const lane = lanes.get(id);
+    if (!lane) continue;
+    if (lane.min || lane.max || lane.enabled || (lane.enabled == null && id === "death_penalty")) {
+      active.push(lane);
+    } else {
+      inactive.push(lane);
+    }
+  }
+  const net = {
+    id: "net", label: "Net reward",
+    min: samples.reduce((v, s) => Math.min(v, s.cost, s.values.net), 0),
+    max: samples.reduce((v, s) => Math.max(v, s.gain, s.values.net), 0),
+  };
+  return { samples, lanes: [net, ...active], inactive };
 }

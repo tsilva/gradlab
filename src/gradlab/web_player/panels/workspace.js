@@ -196,6 +196,48 @@ export function normalizeWorkspace(value, { paired = false, writer = "" } = {}) 
     const normalized = normalizePanel(id, panel, null);
     if (normalized) panels[id] = normalized;
   });
+  if (!legacyFixedView && !paired && !value.panels?.ppo) {
+    const policy = panels.policy.placement;
+    if (policy.window === "main" && policy.visible && policy.x === 8 &&
+        policy.y === 0 && policy.w === 4 && policy.h === 15) {
+      policy.h = fallback.panels.policy.placement.h;
+    } else {
+      panels.ppo.placement.visible = false;
+    }
+  }
+  if (paired && !legacyFixedView) {
+    const policy = panels.policy.placement;
+    const inspector = panels.ppo.placement;
+    const oldSidebar = inspector.window === "main" && inspector.x === 8 &&
+      inspector.y === 9 && inspector.w === 4 && inspector.h === 6;
+    if (oldSidebar || !value.panels?.ppo) {
+      if (policy.window === "main" && policy.x === 8 && policy.y === 4 &&
+          policy.w === 4 && policy.h === 5 && oldSidebar) {
+        policy.h = fallback.panels.policy.placement.h;
+      }
+      const lower = ["events", "signals"];
+      const bottom = Math.max(0, ...Object.entries(panels)
+        .filter(([id, p]) => id !== "ppo" && p.placement.visible && p.placement.window === "stats")
+        .map(([, p]) => p.placement.y + p.placement.h));
+      const height = panels.events.placement.h;
+      const standard = [8, 17].includes(height) && bottom <= 15 + height &&
+        ["reward-analysis", ...lower].every(id => {
+          const p = panels[id].placement;
+          const target = fallback.panels[id].placement;
+          return p.window === "stats" && p.visible && p.y === 15 &&
+            p.x === target.x && p.w === target.w && p.h === height;
+        });
+      panels.ppo.placement = { ...fallback.panels.ppo.placement, visible: inspector.visible };
+      if (standard && inspector.visible) {
+        for (const id of ["reward-analysis", ...lower]) {
+          panels[id].placement = clone(fallback.panels[id].placement);
+        }
+      } else {
+        // Leave custom Stats panels in place.
+        panels.ppo.placement.y = bottom;
+      }
+    }
+  }
   if (!legacyFixedView && !value.panels?.["reward-table"] && value.panels?.["step-reward"]) {
     const chart = panels["step-reward"].placement;
     const table = panels["reward-table"].placement;

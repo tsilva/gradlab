@@ -214,11 +214,14 @@ test("the game stage reserves space for an always-visible transport", () => {
 test("timeline controls use accessible icons and distinct action colors", () => {
   for (const [id, label] of [
     ["timeline-reset", "Reset episode"],
+    ["timeline-run-to-failure", "Run to failure"],
     ["playback-settings-toggle", "Playback settings"],
   ]) {
     assert.match(page, new RegExp(`id="${id}"[^>]*class="[^"]*icon-only[^"]*"[^>]*aria-label="${label}"`));
   }
   assert.equal(page.includes("timeline-playback-label"), false);
+  assert.match(page, /id="timeline-take-control"[^>]*icon-only[^>]*aria-label=\{shellState.transport.handBack \? "Return to policy" : "Take control here"\}/);
+  assert.match(page, /id="timeline-take-control"[^>]*title=\{shellState.transport.takeoverTitle\}/);
   assert.doesNotMatch(styles, /data-action="next_episode"/);
   assert.match(styles, /#timeline-playback-toggle\[data-action="play"\][^{]*\{[^}]*var\(--color-interaction\)/);
   assert.match(styles, /#timeline-playback-toggle\[data-action="pause"\][^{]*\{[^}]*var\(--color-series-amber\)/);

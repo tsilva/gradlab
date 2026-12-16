@@ -5,11 +5,13 @@
     definition,
     className = "",
     chartStatus,
+    headerAction,
     children,
   }: {
     definition: any;
     className?: string;
     chartStatus?: string;
+    headerAction?: Snippet;
     children: Snippet;
   } = $props();
   const services = getContext<any>("panel-services");
@@ -32,7 +34,7 @@
   data-chart-status={chartStatus}
   aria-labelledby={`${definition.id}-panel-heading`}
 >
-  <header class="panel-header">
+  <header class="panel-header" class:with-action={!!headerAction}>
     <button
       data-drag-handle
       class="icon-button icon-only panel-drag"
@@ -46,6 +48,7 @@
     <div class="panel-title">
       <h2 id={`${definition.id}-panel-heading`}>{definition.label}</h2>
     </div>
+    {@render headerAction?.()}
     {#if definition.switchable}<label
         class="panel-processing-toggle"
         title={`Enable or disable ${toggleLabel}`}

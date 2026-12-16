@@ -301,3 +301,45 @@ for (const readMs of [0, 5, 16.666667]) test(`real reader and lookahead sustain 
   assert.deepEqual(selected.filter(step => step > 0), Array.from({ length: 300 }, (_, index) => index + 1));
   h.inspection.dispose();
 });
+
+test('replay sends one point, keeps a bounded history on both windows and preserves full seeks', async () => {
+  const point = step => ({ sequence: step, episode: 1, step });
+  const calls = [];
+  const h = harness({ fetchStep: async ({ step, cursorOnly }) => {
+    calls.push({ step, cursorOnly });
+    const points = cursorOnly ? [point(step)] : [point(step - 1), point(step), point(step + 1)];
+    return { ...recorded(step, {trajectory}), points };
+  } });
+  const peer = harness({windowId: 'stats'});
+  const trajectory = { episode_id: 'episode-a', transitions: 300, first_step: 1, last_step: 300 };
+  for (const window of [h, peer]) await window.inspection.admitSnapshot(snapshot(300, { trajectory }));
+  const liveHistory = h.inspection.view.history;
+  const sync = () => peer.inspection.receivePeer(h.messages.at(-1));
+  await h.inspection.selectStep(20);
+  sync();
+  assert.equal(peer.inspection.view.currentHistory.length, 3);
+  h.inspection.play();
+  let renders = 0;
+  h.inspection.subscribe(() => renders++);
+  for (let i = 0; i < 140; i++) {
+    await h.tick();
+    await flush();
+    assert.equal(h.messages.at(-1).points.length, 1);
+    sync();
+  }
+  assert.equal(renders, 140);
+  assert.equal(h.inspection.view.history, liveHistory);
+  assert.equal(calls[0].cursorOnly, false);
+  assert.ok(calls.slice(1).every(request => request.cursorOnly));
+  for (const window of [h, peer]) {
+    const history = window.inspection.view.currentHistory;
+    assert.equal(history.length, 128);
+    assert.deepEqual(history.map(p => p.step), Array.from({ length: 128 }, (_, i) => i + 33));
+  }
+  await h.inspection.selectStep(161);
+  sync();
+  assert.equal(calls.at(-1).cursorOnly, false);
+  assert.deepEqual(peer.inspection.view.currentHistory.map(p => p.step), [160, 161, 162]);
+  h.inspection.dispose();
+  peer.inspection.dispose();
+});

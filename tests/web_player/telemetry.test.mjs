@@ -135,6 +135,28 @@ test("the built-in policy panel uses the decision-first layout only for its cano
   }), false);
 });
 
+test("manual steps keep their action after handoff without hiding missing policy data", () => {
+  const snapshot = {
+    driver: "policy",
+    policy: { introspection: ["actor_distribution", "state_value", "selected_action_log_probability", "entropy"] },
+    session: { action_names: ["noop", "left"] },
+    transition: { step: 533, action_source: "human", executed_action: [1], decision: null },
+  };
+  assert.deepEqual(policyDecisionPresentation(snapshot, [], {}), {
+    human: true, step: 533, action: "left",
+  });
+  for (const key of ["policy/distribution", "policy/value", "policy/log-probability", "policy/entropy"]) {
+    assert.equal(descriptorAvailability(descriptorFor(key), { snapshot }).status, "not-applicable");
+  }
+  snapshot.transition.executed_action = 0;
+  assert.equal(policyDecisionPresentation(snapshot, [], {}).action, "noop");
+  snapshot.transition.executed_action = null;
+  assert.equal(policyDecisionPresentation(snapshot, [], {}).action, "Unavailable");
+  snapshot.driver = "human";
+  snapshot.transition.action_source = "policy";
+  assert.equal(policyDecisionPresentation(snapshot, [], {}).availability.status, "protocol-error");
+});
+
 test("policy decision presentation keeps selection, probability, and episode frequency distinct", () => {
   const entries = ["noop", "button", "right", "left"].map((label, value) => ({
     value,

@@ -76,7 +76,7 @@ def _worker_main(
                         if kind == "inspect_recorded_step":
                             future = reads.submit(
                                 host.inspect_recorded_step, request["epoch"],
-                                request["episode_id"], request["step"],
+                                request["episode_id"], request["step"], request.get("cursor_only", False),
                             )
                         else:
                             query = DiagnosticRead(**request["query"])
@@ -399,10 +399,12 @@ class IsolatedPlaybackHost:
 
         return dict(self._read("diagnostics", epoch=epoch, query=asdict(request)))
 
-    def inspect_recorded_step(self, epoch: int, episode_id: str, step: int) -> dict[str, Any]:
+    def inspect_recorded_step(
+        self, epoch: int, episode_id: str, step: int, cursor_only: bool = False,
+    ) -> dict[str, Any]:
         return dict(
             self._read("inspect_recorded_step", epoch=epoch, episode_id=episode_id,
-                       step=step, poll_interval=0.001)
+                       step=step, cursor_only=cursor_only, poll_interval=0.001)
         )
 
     def episode_start_payload(

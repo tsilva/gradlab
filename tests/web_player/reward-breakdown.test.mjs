@@ -328,3 +328,16 @@ test("native component label and description distinguish a zero weighted contrib
   assert.match(native.description, /recipe's native-reward weight/);
   assert.equal(native.impact, 0);
 });
+
+test("late Stats uses an exact recorded reward when the live cursor omitted it", () => {
+  const recorded = point({ sequence: 4, raw: 6, final: 6, components: { progress_reward: 6 } });
+  const retained = { ...recorded, reward_raw: null, reward_shaped: null, components: {} };
+  const render = (chartHistory) => rewardBreakdownPresentation({
+    snapshot: snapshot(), scope: "step", history: [retained],
+    view: { selectedSequence: 4, chartHistory },
+  });
+  assert.equal(render([recorded]).final, 6);
+  assert.equal(render([{ ...recorded, sequence: 5 }]).status, "protocol-error");
+  retained.reward_accounting_error = "Invalid reward";
+  assert.match(render([recorded]).message, /Invalid reward/);
+});

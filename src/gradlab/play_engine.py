@@ -31,6 +31,7 @@ from gradlab.action_contract import action_contract_payload
 from gradlab.play_capture import EpisodeCaptureManager
 from gradlab.play_cnn import CNN_TOP_K_DEFAULT
 from gradlab.play_debug import ANSI_PATTERN, PolicyDecision, model_input_lines
+from gradlab.play_ppo import EpisodePPO, inspection_settings
 from gradlab.play_processing import (
     PLAYER_PROCESSING_FEATURES,
     normalize_player_processing,
@@ -130,12 +131,31 @@ def reward_accounting_contract(config: Any) -> dict[str, Any]:
         transform = reward_transform_from_reward(reward)
     except ValueError as exc:
         return unavailable_reward_accounting(str(exc))
-    return {
+    contract = {
         "status": "available",
         "reason": None,
         "reward_scale": transform.scale,
         "clip_bounds": (list(transform.clip_bounds) if transform.clip_bounds is not None else None),
     }
+    # A configured penalty may never fire. Report the materialized coefficients
+    # separately from observed impacts, including for a zero-death episode.
+    if isinstance(task, Mapping) and task.get("id") == "mario" and reward.get("reward_mode") in (
+        "additive", "score",
+    ):
+        simple_progress = not any(reward.get(key) for key in (
+            "progress_reward_boost_scale", "progress_rewind_penalty_scale",
+            "loop_check_pass_reward", "progress_milestones",
+        )) and not (reward["reward_mode"] == "score" and reward.get("score_progress_clipped"))
+        contract["mario"] = {
+            "native_reward": bool(reward.get("use_native_reward")),
+            "score_reward": reward["reward_mode"] == "score",
+            "progress_reward": _finite_scalar(reward.get("progress_reward_scale", 1.0))
+            if simple_progress else None,
+            "completion_reward": _finite_scalar(reward.get("completion_reward", 0.0)),
+            "time_penalty": _finite_scalar(reward.get("time_penalty", 0.0)),
+            "death_penalty": _finite_scalar(reward.get("death_penalty", 25.0)),
+        }
+    return contract
 
 
 def _finite_scalar(value: Any) -> float | None:
@@ -1007,6 +1027,8 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
         self._branch_step: int | None = None
         self._until_failure = False
         self.value_contract = dict(value_contract) if isinstance(value_contract, Mapping) else None
+        self._ppo_settings = inspection_settings(trajectory_bundle)
+        self._ppo_episode: EpisodePPO | None = None
         resolved_capture_context = dict(capture_context or {})
         resolved_capture_context["expected_sampling_mode"] = self.sampling_mode
         self.capture = EpisodeCaptureManager(resolved_capture_context or None)
@@ -1064,6 +1086,10 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                 except (OSError, RuntimeError, ValueError) as exc:
                     self._rewind_error = str(exc)
             self.seek_recording = EpisodeRecording(self._recording_metadata(), compress=True)
+            if self._ppo_settings:
+                self._ppo_episode = EpisodePPO(
+                    self._ppo_settings, self.seek_recording.metadata["first_step"], self.value_discount
+                )
             if self.recording_enabled:
                 self._begin_full_recording()
 
@@ -1183,8 +1209,11 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             if self._checkpoint_root is not None:
                 shutil.rmtree(self._checkpoint_root, ignore_errors=True)
 
-    def inspect_recorded_step(self, episode_id: str, step: int) -> dict[str, Any]:
+    def inspect_recorded_step(
+        self, episode_id: str, step: int, cursor_only: bool = False,
+    ) -> dict[str, Any]:
         """Read owned frames from a pinned prefix without holding up inference."""
+        from gradlab.play_chart_history import ANNOTATIONS
         from gradlab.play_diagnostics import RecordedPrefix
 
         with self._diagnostic_lock:
@@ -1211,28 +1240,40 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                 }
             if type(step) is not int or not status["first_step"] <= step <= status["last_step"]:
                 raise ValueError("step is outside the recorded episode")
-            cached = self._inspection_history
+            cached = None if cursor_only else self._inspection_history
             reuse = (
                 cached is not None
                 and cached[0] == episode_id
                 and cached[1] <= max(status["first_step"], step - 63)
                 and step <= cached[2]
             )
-            first = cached[1] if reuse else max(status["first_step"], ((step - 1) // 64) * 64 - 63)
-            last = cached[2] if reuse else min(status["last_step"], first + 127)
+            if cursor_only:
+                # Sequential playback already has the preceding points. Avoid
+                # decoding a page of unrelated images on the display clock.
+                first = last = step
+            elif reuse:
+                first, last = cached[1:3]
+            else:
+                first = max(status["first_step"], ((step - 1) // 64) * 64 - 63)
+                last = min(status["last_step"], first + 127)
             recent = {
-                point["sequence"]: dict(point)
+                point["sequence"]: {key: point[key] for key in ANNOTATIONS if key in point}
                 for point in list(self.history)
                 if first <= point["step"] <= last
             }
+            ppo = self._inspect_ppo(step)
             descriptor = recording.reserve_read()
         try:
             prefix = RecordedPrefix(descriptor)
             row = prefix.transition(step)
             snapshot = row["inspection_snapshot"]
+            if ppo is not None:
+                snapshot["ppo"] = ppo
             snapshot["trajectory"] = status
             snapshot["history_point"] = history_point_payload(snapshot["transition"])
-            if reuse:
+            if cursor_only:
+                points = [snapshot["history_point"]]
+            elif reuse:
                 points = cached[3]
             else:
                 previous = (
@@ -1248,8 +1289,9 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                         point = history_point_payload(item["inspection_snapshot"]["transition"])
                     points.append(point)
             cache = cached if reuse else (episode_id, first, last, points)
-            # Preserve calibration amendments without inventing completed returns.
-            points = [dict(recent.get(point["sequence"], point)) for point in points]
+            # Live history can omit rewards while Stats is closed. Only overlay
+            # later calibration amendments on the complete recorded transition.
+            points = [{**point, **recent.get(point["sequence"], {})} for point in points]
             images = {
                 FRAME_GAME: row["after_image"] if getattr(self, "rgb_enabled", True) else None,
                 FRAME_OBSERVATION: render_obs_stack(row["observation_frames"], 1)
@@ -1278,7 +1320,8 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             with self._diagnostic_lock:
                 if self.seek_recording is not recording:
                     raise ValueError("the recorded episode has been replaced")
-                self._inspection_history = cache
+                if not cursor_only:
+                    self._inspection_history = cache
             return {"snapshot": snapshot, "points": points, "frames": frames}
         finally:
             recording.release_read()
@@ -1299,6 +1342,13 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             reservation = recording.reserve_prefix()
         # Wait for the fixed prefix outside the transition lock so live Playback continues.
         return freeze_recording(recording, destination, reservation)
+
+    def _inspect_ppo(self, step: int):
+        if self._ppo_episode is None or "ppo-inspection" not in self.processing_features:
+            return None
+        if self._branch_step is not None or self.contract_details.get("mode") == "counterfactual":
+            return dict(step=step, status="incomparable", reason="Counterfactual trajectory.")
+        return self._ppo_episode.inspect(step, paused=self.run_state == "paused")
 
     def _record_transition(
         self,
@@ -1350,6 +1400,9 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
                 **({"rewind": rewind} if rewind is not None else {}),
             }
         )
+        if self._ppo_episode is not None and self._branch_step is None:
+            with self._diagnostic_lock:
+                self._ppo_episode.append(full, inspection_snapshot["session"]["critic_comparison"])
         if not self.recording_enabled or self.recording is None:
             return
         # Archive presentation omits live diagnostics and may mark a terminal
@@ -1984,6 +2037,11 @@ class WebPlaybackRunner(_PlaybackRunnerProtocol):
             },
         )
         payload = self._snapshot_payload(transition, current=current)
+        if transition is not None:
+            with self._diagnostic_lock:
+                ppo = self._inspect_ppo(transition.step)
+                if ppo is not None:
+                    payload["ppo"] = ppo
         episode_start_frames: dict[int, tuple[int, bytes]] = {}
         at_start = transition is None and (
             self.session.step_index == 0

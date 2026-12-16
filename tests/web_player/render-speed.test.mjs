@@ -22,7 +22,7 @@ function browserClock(t) {
   const listeners = new Map();
   const nodes = new Map();
   const node = () => ({
-    dataset: {}, style: {}, classList: { toggle() {} },
+    dataset: {}, style: { setProperty(key, value) { this[key] = value; } }, classList: { toggle() {} },
     clientWidth: 800, clientHeight: 600,
     querySelector(selector) {
       if (!nodes.has(selector)) nodes.set(selector, node());

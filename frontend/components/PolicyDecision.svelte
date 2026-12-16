@@ -23,10 +23,18 @@
 
 <section
   class="telemetry-block policy-decision-content"
-  data-telemetry-status={data.discrete ? "available" : undefined}
+  data-telemetry-status={data.discrete || data.human ? "available" : undefined}
 >
   {#if !context.snapshot?.transition}<div class="widget-empty">
-      No data available yet
+      {context.snapshot?.driver === "human" && Number.isInteger(context.snapshot?.session?.debug?.branch_step)
+        ? "Human control · Tap a game key to step."
+        : "No data available yet"}
+    </div>
+  {:else if data.human}
+    <div class="policy-decision-hero human-input">
+      <span class="policy-decision-context-label">Human input · Step {data.step}</span>
+      <strong class="policy-decision-action">{data.action}</strong>
+      <span class="policy-decision-context-label">No policy decision on this step.</span>
     </div>
   {:else if !data.discrete}<div class="policy-decision-fallback">
       <Stats block={definition.config.blocks[0]} {context} /><Distribution

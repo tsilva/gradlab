@@ -379,14 +379,16 @@ class PlaybackHost:
                 raise ValueError("the Playback Session has been replaced")
         return result
 
-    def inspect_recorded_step(self, epoch: int, episode_id: str, step: int) -> dict[str, Any]:
+    def inspect_recorded_step(
+        self, epoch: int, episode_id: str, step: int, cursor_only: bool = False,
+    ) -> dict[str, Any]:
         with self._lock:
             if epoch != self._session_epoch or self._active is None or self._phase != "active":
                 raise ValueError("the Playback Session has been replaced")
             inspect = getattr(self._active.runner, "inspect_recorded_step", None)
             if inspect is None:
                 raise ValueError("this Playback source does not support recorded inspection")
-        result = inspect(episode_id, step)
+        result = inspect(episode_id, step, cursor_only)
         with self._lock:
             if epoch != self._session_epoch or self._active is None or self._phase != "active":
                 raise ValueError("the Playback Session has been replaced")

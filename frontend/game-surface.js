@@ -26,6 +26,7 @@ export function createGameSurface(
     services.setRgbEnabled(services.getState().rgbEnabled === false),
   );
   const stage = element.querySelector(".game-stage");
+  const displayArea = element.querySelector(".game-display");
   const viewport = element.querySelector(".game-viewport");
   const frame = element.querySelector(".game-frame");
   const canvas = element.querySelector("canvas");
@@ -63,6 +64,10 @@ export function createGameSurface(
       focused: hasFocus,
     });
   const fit = () => {
+    // Measure before reserving a toolbar row so resizing cannot flip layouts repeatedly.
+    const gutter = (displayArea.clientWidth - displayArea.clientHeight * aspect) / 2;
+    displayArea.classList.toggle("tools-above", gutter < 154);
+    displayArea.style.setProperty("--game-gutter", `${Math.max(0, gutter)}px`);
     const width = viewport.clientWidth;
     const height = viewport.clientHeight;
     if (!width || !height) return;
@@ -73,6 +78,7 @@ export function createGameSurface(
     frame.style.aspectRatio = String(aspect);
   };
   const resizeObserver = new ResizeObserver(fit);
+  resizeObserver.observe(displayArea);
   resizeObserver.observe(viewport);
   const loseFocus = () => {
     if (!focused && !pressed.size) return;
@@ -176,8 +182,13 @@ export function createGameSurface(
     }
     if (preparedBitmap) {
       const drawStarted = performance.now();
-      aspect = preparedBitmap.width / Math.max(1, preparedBitmap.height);
-      fit();
+      const nextAspect = preparedBitmap.width / Math.max(1, preparedBitmap.height);
+      // ResizeObserver handles viewport changes. Avoid forcing layout on
+      // every draw when the game keeps its original resolution.
+      if (frameSequence === null || aspect !== nextAspect) {
+        aspect = nextAspect;
+        fit();
+      }
       if (canvas.width !== preparedBitmap.width)
         canvas.width = preparedBitmap.width;
       if (canvas.height !== preparedBitmap.height)

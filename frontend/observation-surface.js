@@ -25,10 +25,58 @@ const OVERLAY_DEFAULT_OPACITY = Object.freeze({
 
 export { observationFrameIdentity };
 
+// Player launches use different loopback ports. Like environment favorites,
+// this display preference needs to survive a change of port.
+const GRID_COOKIE = "gradlab_playback_input_grid";
+
+export function readInputGrid(target = document) {
+  try {
+    return target.cookie
+      .split(";")
+      .some((part) => part.trim() === `${GRID_COOKIE}=1`);
+  } catch {
+    return false;
+  }
+}
+
+export function saveInputGrid(expanded, target = document) {
+  try {
+    target.cookie = `${GRID_COOKIE}=${expanded ? 1 : 0}; Path=/; Max-Age=31536000; SameSite=Strict`;
+  } catch {
+    // Keep the toggle usable even when the browser blocks storage.
+  }
+}
+
+export function drawInputTile(tile, index, base, overlay) {
+  const width = base.width / 4;
+  const height = base.height;
+  if (tile.width !== width) tile.width = width;
+  if (tile.height !== height) tile.height = height;
+  const context = tile.getContext("2d", { alpha: false });
+  const crop = (source) =>
+    context.drawImage(
+      source,
+      index * width,
+      0,
+      width,
+      height,
+      0,
+      0,
+      width,
+      height,
+    );
+  context.imageSmoothingEnabled = false;
+  crop(base);
+  if (!overlay.hidden) {
+    context.globalAlpha = Number(overlay.style.opacity);
+    crop(overlay);
+    context.globalAlpha = 1;
+  }
+}
+
 export function createObservationSurface(element, display) {
   const baseCanvas = element.querySelector("[data-observation-canvas]");
   const overlayCanvas = element.querySelector("[data-diagnostic-canvas]");
-  const stage = element.querySelector(".observation-stage");
   let snapshot = null;
   let targetSnapshot = null;
   let activity = { attribution: false, cnn: false };
@@ -91,6 +139,13 @@ export function createObservationSurface(element, display) {
   const renderLegend = () =>
     display({
       exact: Boolean(baseBitmap && baseIsExact()),
+      fourFrames: Boolean(
+        baseBitmap &&
+        baseIsExact() &&
+        baseBitmap.width % 4 === 0 &&
+        snapshot?.transition?.before?.observation_frames === 4,
+      ),
+      imageKey: lastOverlay,
       overlay: selectedOverlay,
       status:
         selectedOverlay === OVERLAY_ATTRIBUTION
@@ -111,7 +166,6 @@ export function createObservationSurface(element, display) {
   const updateContext = renderLegend;
   const draw = () => {
     const exactBase = Boolean(baseBitmap && baseIsExact());
-    stage.hidden = !exactBase;
     if (!exactBase) {
       lastOverlay = "";
       baseCanvas.hidden = true;
@@ -331,6 +385,7 @@ export function createObservationSurface(element, display) {
       closePreparedBase();
       closeAttribution();
       closeCnn();
+      draw();
     },
     destroy() {
       mounted = false;

@@ -4,7 +4,7 @@ export function usesChartHistory(definition) {
 }
 
 export function chartHistoryBlock(block) {
-  return ["line", "namespace-explorer", "reward-table"].includes(block.kind);
+  return ["line", "namespace-explorer", "reward-table", "reward-breakdown"].includes(block.kind);
 }
 
 export function chartPoints(history, view) {

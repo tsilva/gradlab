@@ -1,4 +1,5 @@
-const keyFor = ({ epoch, episode_id, step }) => JSON.stringify([epoch, episode_id, step]);
+const keyFor = ({ epoch, episode_id, step, cursorOnly }) =>
+  JSON.stringify([epoch, episode_id, step, Boolean(cursorOnly)]);
 
 // A small sequential lookahead hides recorded-page reads without advancing the
 // cursor or Policy. The byte budget counts serialized UTF-8 response bytes.

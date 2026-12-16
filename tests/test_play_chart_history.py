@@ -286,3 +286,23 @@ def test_late_chart_does_not_calibrate_an_episode_with_changed_sampling(tmp_path
         assert result["points"][0]["value_comparison_reasons"]
     finally:
         runner.stop()
+
+
+def test_seeking_after_stats_opens_keeps_recorded_reward_components(tmp_path):
+    runner = live_runner(tmp_path, length=3)
+    try:
+        runner.set_processing({"history", "policy", "game"})
+        runner._step_once()
+        runner._step_once()
+        assert runner.history[0]["reward_raw"] is None
+        runner.history[0]["value_error"] = 1.25
+        runner.set_processing({"history", "reward-accounting"})
+        episode = runner.recording_status()["episode_id"]
+        result = runner.inspect_recorded_step(episode, 1)
+        point = result["points"][0]
+        assert point["reward_raw"] == result["snapshot"]["transition"]["reward"]["raw"] == 0.5
+        assert point["reward_shaped"] == point["return"] == 0.5
+        assert point["value_error"] == 1.25
+        assert runner.session.sequence == 2
+    finally:
+        runner.stop()
