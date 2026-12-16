@@ -68,12 +68,16 @@ def forget(queue_root, job_id):
 
 
 def observe(queue_root, job_id, run_id, attempt_id, not_after):
+    from botocore.exceptions import ClientError
+
     now = time.time()
     for key in tuple(_READERS):
         if _READERS[key].expires_at <= now:
             _READERS.pop(key).client.close()
     cache_key = (queue_root, job_id, run_id, attempt_id)
     try:
+        if now >= not_after:
+            return "unavailable"
         reader = _READERS.get(cache_key)
         if reader is None:
             ttl = min(TTL_SECONDS, math.ceil(not_after - now))
@@ -99,6 +103,14 @@ def observe(queue_root, job_id, run_id, attempt_id, not_after):
                 raise ValueError("Observation receipt has a different identity")
             return "terminal-receipt"
         return "stale"
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in {
+            "ExpiredToken", "InvalidToken", "InvalidAccessKeyId",
+        }:
+            stale = _READERS.pop(cache_key, None)
+            if stale is not None:
+                stale.client.close()
+        return "unavailable"
     except Exception:
         # Provider exception text and credential-bearing client data must not
         # enter the queue, including via its generic exception logger.

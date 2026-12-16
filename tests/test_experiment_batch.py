@@ -202,6 +202,8 @@ def submitted_shared_batch(store, job, *, fail_old_observers=False, observation=
 def test_shared_observation_recovers_existing_batch_and_keeps_cancellation_local(
     tmp_path, monkeypatch, direct_r2,
 ):
+    now = [time.time()]
+    monkeypatch.setattr(batch.time, "time", lambda: now[0])
     store, job = setup_job(tmp_path, shared=True, direct_r2=direct_r2)
     task, run_ids = submitted_shared_batch(store, job, fail_old_observers=True)
     job = store.claim_next()
@@ -234,7 +236,8 @@ def test_shared_observation_recovers_existing_batch_and_keeps_cancellation_local
     for _ in range(4):
         result = batch.ExperimentBatch().advance(job)
         assert result.state == "retry_wait"
-        store.finish(job["job_id"], replace(result, available_at=time.time() - 1))
+        store.finish(job["job_id"], result)
+        now[0] = result.available_at
         job = store.claim_next()
     result = batch.ExperimentBatch().advance(job)
     assert result.state == "succeeded"
@@ -244,33 +247,40 @@ def test_shared_observation_recovers_existing_batch_and_keeps_cancellation_local
     assert [row["state"] for row in store.subjects(job["job_id"])] == ["canceled", "succeeded"]
 
 
-def test_shared_observation_blocks_after_bounded_attempts_without_run_failure(
-    tmp_path, monkeypatch,
-):
+def test_shared_status_recovers_after_repeated_disconnects(tmp_path, monkeypatch):
+    now = [time.time()]
+    monkeypatch.setattr(batch.time, "time", lambda: now[0])
     store, job = setup_job(tmp_path, shared=True)
     task, run_ids = submitted_shared_batch(store, job)
+    counts = dict.fromkeys(run_ids, 0)
 
-    def unavailable(_payload, arguments, _path):
+    def call(_payload, arguments, _path):
         run = arguments[3]
         assert arguments == ["experiment", "status", "--run", run, "--json"]
+        counts[run] += 1
+        attempt = f"attempt-{run_ids.index(run):016x}"
+        if run == run_ids[0] and counts[run] <= 12:
+            raise RuntimeError("Temporary status failure")
         return {
-            "run_id": run, "attempt_id": f"attempt-{run_ids.index(run):016x}",
-            "shared_allocation": task, "dstack": {"task": task, "status": "unreachable"},
+            "run_id": run, "attempt_id": attempt, "shared_allocation": task,
+            "dstack": {"task": task, "status": "done", "terminal": True},
+            "completed": True,
+            "attempt_terminal": {"run_id": run, "attempt_id": attempt,
+                                 "state": "succeeded", "drain": {"complete": True}},
         }
 
-    monkeypatch.setattr(batch, "_call", unavailable)
-    for _ in range(2 * batch.SHARED_OBSERVATION_FAILURE_LIMIT - 2):
+    monkeypatch.setattr(batch, "_call", call)
+    for _ in range(40):
         result = batch.ExperimentBatch().advance(job)
-        assert result.state == "retry_wait"
-        store.finish(job["job_id"], replace(result, available_at=time.time() - 1))
+        store.finish(job["job_id"], result)
+        if result.state == "succeeded":
+            break
+        assert result.state == "retry_wait" and now[0] < result.available_at <= now[0] + 300
+        assert all(row["state"] == "submitted" for row in store.subjects(job["job_id"]))
+        now[0] = result.available_at
         job = store.claim_next()
-    result = batch.ExperimentBatch().advance(job)
-    assert result.state == "blocked"
-    assert "retry observation" in result.message
-    store.finish(job["job_id"], result)
-    subjects = store.subjects(job["job_id"])
-    assert all(row["state"] == "blocked" for row in subjects)
-    assert all("attempt_terminal" not in row["detail"] for row in subjects)
+    assert result.state == "succeeded"
+    assert counts == {run_ids[0]: 13, run_ids[1]: 1}
 
 
 def test_cli_records_accept_multiline_json_and_admission_events():
@@ -363,36 +373,62 @@ def test_direct_observer_mints_per_attempt_and_probes_once_per_allocation(
     assert b"synthetic-grant" not in store.path.read_bytes()
 
 
-def test_direct_observer_unavailable_keeps_admission_for_explicit_retry(tmp_path, monkeypatch):
+def test_direct_observer_recovers_after_grant_window_without_resubmitting(tmp_path, monkeypatch):
     now = [time.time()]
     monkeypatch.setattr(batch.time, "time", lambda: now[0])
     store, job = setup_job(tmp_path, shared=True, direct_r2=True, direct_observation=True)
-    route = {"coordinator_id": "b3", "project": "test", "not_after": int(now[0]) + 3600}
-    _, run_ids = submitted_shared_batch(store, job, observation=route)
-    calls = []
+    route = {"coordinator_id": "b3", "project": "test", "not_after": int(now[0]) + 120}
+    task, run_ids = submitted_shared_batch(store, job, observation=route)
+    attempts = {run: f"attempt-{index:016x}" for index, run in enumerate(run_ids)}
+    probe_times, retired = [], []
+    recovery_at = now[0] + 1500
 
-    def unavailable(*args, allocation_read=False):
-        assert allocation_read
-        calls.append(args[1])
-        raise RuntimeError("Private failure in test")
+    def observe(*args):
+        assert now[0] < route["not_after"]
+        return "terminal-receipt" if args[2] == run_ids[0] else "unavailable"
 
-    monkeypatch.setattr(batch.batch_observation, "observe", lambda *args: "unavailable")
-    monkeypatch.setattr(batch, "_call", unavailable)
-    while True:
+    def call(_payload, arguments, _path, *, allocation_read=False):
+        if allocation_read:
+            assert arguments == ["--allocation", task, "--coordinator", "b3", "--project", "test"]
+            probe_times.append(now[0])
+            if now[0] < recovery_at:
+                raise RuntimeError("Coordinator temporarily unavailable")
+            return {"task": task, "coordinator_id": "b3", "project": "test", "terminal": True}
+        run = arguments[3]
+        attempt = attempts[run]
+        assert now[0] >= recovery_at
+        if arguments[1] == "retire-direct-r2":
+            assert arguments[4:] == ["--attempt", attempt]
+            retired.append(run)
+            return {"run_id": run, "retired": True}
+        assert arguments == ["experiment", "status", "--run", run, "--json"]
+        return {"run_id": run, "attempt_id": attempt, "shared_allocation": task, "completed": True,
+                "dstack": {"task": task, "status": "done", "terminal": True},
+                "attempt_terminal": {"run_id": run, "attempt_id": attempt,
+                                     "state": "succeeded", "drain": {"complete": True}}}
+
+    monkeypatch.setattr(batch.batch_observation, "observe", observe)
+    monkeypatch.setattr(batch, "_call", call)
+    for _ in range(50):
         result = batch.ExperimentBatch().advance(job)
         store.finish(job["job_id"], result)
-        if result.state == "blocked":
+        subjects = store.subjects(job["job_id"])
+        assert [row["detail"]["run_id"] for row in subjects] == list(run_ids)
+        assert subjects[0]["detail"]["direct_observation"] == "terminal-receipt"
+        if result.state == "succeeded":
             break
+        assert result.state == "retry_wait"
+        assert all(row["state"] == "submitted" for row in subjects)
+        if now[0] < recovery_at:
+            assert not any(row["detail"].get("allocation_released") for row in subjects)
+            assert not retired
         now[0] = result.available_at
         job = store.claim_next()
-    subjects = store.subjects(job["job_id"])
-    assert len(calls) == 1
-    assert [row["detail"]["run_id"] for row in subjects] == list(run_ids)
-    assert all("attempt_terminal" not in row["detail"] for row in subjects)
-    store.retry(job["job_id"])
-    job = store.claim_next()
-    assert batch.ExperimentBatch().advance(job).state == "retry_wait"
-    assert len(calls) == 2
+    assert result.state == "succeeded"
+    assert len(probe_times) > 3
+    assert 30 <= min(b - a for a, b in zip(probe_times, probe_times[1:]))
+    assert max(b - a for a, b in zip(probe_times, probe_times[1:])) <= 300
+    assert retired == list(run_ids)
 
 
 def test_follow_lock_allows_only_one_real_observer_process(tmp_path, monkeypatch):

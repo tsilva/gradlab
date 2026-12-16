@@ -134,11 +134,13 @@ directly from R2. It backs off unavailable reads and checks dstack for the share
 allocation when evidence changes or liveness is unavailable. Direct observation
 requires the dedicated issuer and allocation-reader commands.
 
-A temporary access failure delays observation. Repeated unavailable observations
-block the batch while retaining admission evidence. After restoring access, retry
-the queue job to resume observation of the same allocation. The queue checks
-release and terminal evidence before recording each outcome, including an
-individual cooperative cancellation with a complete drain.
+When access is interrupted, the worker keeps polling the same allocation with
+backoff and resumes observation automatically when access returns. After the R2
+observer grant window ends, the worker uses the configured coordinator reader
+to verify release, then uses the existing terminal status and retirement route.
+The batch holds its reservation until release and member outcomes are verified.
+A batch already blocked by an older worker can resume through a queue job retry
+after verifying its original submission.
 
 An uncertain admission requires read-only reconciliation of the allocation
 and its member manifests before any further admission. After verified task

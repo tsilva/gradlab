@@ -34,9 +34,13 @@ from gradlab.job_queue import (
 TYPE = "experiment-batch"
 VERSION = 1
 RUN = re.compile(r"gradlab-[0-9a-f]{32}\Z")
-SHARED_OBSERVATION_FAILURE_LIMIT = 3
 ALLOCATION_PROBE_COMMAND = "GRADLAB_ALLOCATION_STATUS_COMMAND"
 DIRECT_POLL_SECONDS = 30
+SHARED_OBSERVATION_MAX_BACKOFF = 300
+
+
+def _observation_backoff(failures: int) -> int:
+    return min(SHARED_OBSERVATION_MAX_BACKOFF, DIRECT_POLL_SECONDS * max(1, failures))
 
 
 def _write(path: Path, value: dict) -> None:
@@ -653,10 +657,13 @@ class ExperimentBatch:
             return HandlerResult(state="blocked", message="The admitted allocation lacks a verified observation route")
 
         probe = dict(details[0].get("allocation_probe") or {})
+        observation_expired = now >= route["not_after"]
+        if observation_expired:
+            batch_observation.forget(p["queue_root"], job["job_id"])
         changed = False
         for detail in details:
             previous = detail.get("direct_observation")
-            if previous == "terminal-receipt":
+            if observation_expired or previous == "terminal-receipt":
                 continue
             if detail.get("observation_retry_at", 0) > now:
                 continue
@@ -665,11 +672,11 @@ class ExperimentBatch:
             failures = detail.get("direct_observation_failures", 0) + 1 if observed == "unavailable" else 0
             detail.update(direct_observation=observed, observed_at=now,
                           direct_observation_failures=failures,
-                          observation_retry_at=now + min(300, DIRECT_POLL_SECONDS * max(1, failures)))
+                          observation_retry_at=now + _observation_backoff(failures))
             changed |= previous != observed and observed != "live"
 
         live = any(detail.get("direct_observation") == "live" for detail in details)
-        retry_probe = bool(probe.get("failures")) or not live
+        retry_probe = observation_expired or bool(probe.get("failures")) or not live
         if (changed or retry_probe or probe.get("pending", False)) and now >= probe.get("next_at", 0):
             arguments = ["--allocation", task, "--coordinator", route["coordinator_id"],
                          "--project", route["project"]]
@@ -680,7 +687,8 @@ class ExperimentBatch:
             verified = (status.get("task") == task and status.get("coordinator_id") == route["coordinator_id"]
                         and status.get("project") == route["project"] and type(status.get("terminal")) is bool)
             failures = 0 if verified else probe.get("failures", 0) + 1
-            probe = {"next_at": now + (300 if not live else 60), "failures": failures}
+            delay = _observation_backoff(failures) if failures else (300 if not live else 60)
+            probe = {"next_at": now + delay, "failures": failures}
             if verified and status["terminal"]:
                 details[0]["allocation_released"] = True
                 batch_observation.forget(p["queue_root"], job["job_id"])
@@ -688,26 +696,13 @@ class ExperimentBatch:
             probe["pending"] = True
         details[0]["allocation_probe"] = probe
         released = details[0].get("allocation_released", False)
-        blocked = not released and (
-            probe.get("failures", 0) >= SHARED_OBSERVATION_FAILURE_LIMIT
-            or any(detail.get("direct_observation_failures", 0) >= SHARED_OBSERVATION_FAILURE_LIMIT
-                   for detail in details)
-            or now >= route["not_after"] + 300
-        )
-        if blocked:
-            batch_observation.forget(p["queue_root"], job["job_id"])
-            # An explicit queue retry gets a fresh bounded observation window,
-            # while the original submission and its Attempt IDs remain durable.
-            details[0]["allocation_probe"] = {"pending": True}
-            for detail in details:
-                detail.pop("observation_retry_at", None)
-                detail.pop("direct_observation_failures", None)
         updates = tuple(SubjectUpdate("experiment-intent", row["subject_id"], "submitted", detail)
                         for row, detail in zip(rows, details))
-        if blocked:
-            return HandlerResult(state="blocked", subjects=updates,
-                                 message="Shared allocation observation unavailable; retry the admitted allocation")
-        return HandlerResult(state="retry_wait", available_at=now if released else now + DIRECT_POLL_SECONDS,
+        unavailable = probe.get("failures") or any(d.get("direct_observation") == "unavailable" for d in details)
+        next_poll = max(now + DIRECT_POLL_SECONDS, probe["next_at"]) if observation_expired else now + DIRECT_POLL_SECONDS
+        return HandlerResult(state="retry_wait", available_at=now if released else next_poll,
+                             message=("Shared allocation observation unavailable; retrying automatically"
+                                      if not released and unavailable else None),
                              subjects=updates)
 
     def _observe_shared(self, p, job, store, work, rows, task):
@@ -716,10 +711,17 @@ class ExperimentBatch:
         # connection must not determine a member's outcome.
         pending = [row for row in rows if not row["detail"].get("attempt_terminal")]
         if pending:
-            subject = min(pending, key=lambda row: row["detail"].get("observed_at", 0))
+            now = time.time()
+            eligible = [row for row in pending if row["detail"].get("status_retry_at", 0) <= now]
+            if not eligible:
+                return HandlerResult(state="retry_wait", available_at=min(
+                    row["detail"]["status_retry_at"] for row in pending
+                ), message="Shared member status unavailable; retrying automatically")
+            subject = min(eligible, key=lambda row: row["detail"].get("observed_at", 0))
             detail = dict(subject["detail"])
             run = detail["run_id"]
             prior_failures = detail.pop("observation_failures", 0)
+            detail.pop("status_retry_at", None)
             try:
                 status = _call(
                     p, ["experiment", "status", "--run", run, "--json"],
@@ -759,17 +761,13 @@ class ExperimentBatch:
             failures = 0 if observed else prior_failures + 1
             if failures:
                 detail["observation_failures"] = failures
+                detail["status_retry_at"] = time.time() + _observation_backoff(failures)
             elif completed:
                 detail["attempt_terminal"] = terminal
             update = SubjectUpdate("experiment-intent", subject["subject_id"], "submitted", detail)
-            if failures >= SHARED_OBSERVATION_FAILURE_LIMIT:
-                return HandlerResult(
-                    state="blocked",
-                    message="Shared allocation status unavailable; review access and retry observation",
-                    subjects=(update,),
-                )
             return HandlerResult(
                 state="retry_wait",
+                message="Shared member status unavailable; retrying automatically" if failures else None,
                 available_at=time.time() + (
                     1 if detail.get("attempt_terminal") else max(1, 30 / len(pending))
                 ),
