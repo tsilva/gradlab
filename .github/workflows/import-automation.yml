@@ -1,0 +1,12 @@
+name: One-time Infisical import
+on: workflow_dispatch
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  provision:
+    if: github.actor_id == '26742' && github.run_attempt == '1'
+    uses: tsilva/.github/.github/workflows/automation-import.yml@885aaec70601c70572c25c2e557415661749c901
+    secrets:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
