@@ -102,7 +102,9 @@ sequential Runs. Each individual Run took about 49% longer.
    future UNIX timestamp in seconds. Choose a unique `batch_id` and, if the
    batch must wait for another Run, set `after_run` to its ID.
 3. Give each entry in `intents` a unique `key`, a repository-relative
-   `recipe` path, an integer `seed`, and a `description`. The
+   `recipe` path, an integer `seed`, and a `description`. Enqueue checks the
+   training seed range (0 to 9,999). Launch checks that the last environment
+   slot, `seed + n_envs - 1`, also fits before admission. The
    `max_duration_seconds` field sets an optional task limit. The current shared GPU route uses fixed
    worker sessions and requires a task limit that fits the session and its
    delivery margin. Use `overrides` for the
@@ -132,7 +134,11 @@ set `status_access: direct-r2` to use the [direct observer](training-vault.md#di
 The queue reads the writer lease and, when needed, the Attempt terminal receipt
 directly from R2. It backs off unavailable reads and checks dstack for the shared
 allocation when evidence changes or liveness is unavailable. Direct observation
-requires the dedicated issuer and allocation-reader commands.
+requires the dedicated issuer and allocation-reader commands. For
+[Runvault scheduling](training-vault.md#runvault-scheduling), configure
+separate worker and observer issuers. Supply the observer command to the
+queue and the worker command only to the admission operator. Reuse the
+same executor settings when restarting a queue worker.
 
 When access is interrupted, the worker keeps polling the same allocation with
 backoff and resumes observation automatically when access returns. After the R2

@@ -21,6 +21,7 @@ from pathlib import Path
 from gradlab import batch_observation
 from gradlab.clock import parse_utc_datetime
 from gradlab.dstack_backend import SharedTraining, allocation_id
+from gradlab.seeds import validate_training_seed
 
 from gradlab.job_queue import (
     HandlerResult,
@@ -812,6 +813,9 @@ def main():
     if args.action == "_follow":
         return _follow(args.repo, args.run, args.work)
     payload = ExperimentBatch.validate_payload(json.loads(args.file.read_text()))
+    # Check new admissions only. Existing jobs still need observation and retirement.
+    for intent in payload["intents"]:
+        validate_training_seed(intent["seed"], label=f"{intent['key']}.seed")
     store = JobStore(payload["queue_root"])
     queued = store.enqueue(
         job_type=TYPE,

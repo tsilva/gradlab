@@ -67,6 +67,20 @@ def setup_job(tmp_path, *, count=2, after_run=None, shared=False, slots=None, di
     return store, job
 
 
+def test_enqueue_rejects_reserved_seed_before_opening_queue(tmp_path, monkeypatch):
+    _, job = setup_job(tmp_path, shared=True, direct_r2=True)
+    payload = job["payload"]
+    payload["intents"][1]["seed"] = 41002
+    queue = tmp_path / "never-created"
+    payload["queue_root"] = str(queue)
+    source = tmp_path / "invalid.json"
+    source.write_text(json.dumps(payload))
+    monkeypatch.setattr(sys, "argv", ["experiment_batch", "enqueue", "--file", str(source)])
+    with pytest.raises(ValueError, match=r"intent-1\.seed.*training seed range"):
+        batch.main()
+    assert not queue.exists()
+
+
 def git_ready(monkeypatch):
     monkeypatch.setattr(
         batch.subprocess, "check_output", lambda argv, **kw: SHA if argv[1] == "rev-parse" else ""

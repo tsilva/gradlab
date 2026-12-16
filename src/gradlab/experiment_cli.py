@@ -57,6 +57,7 @@ from gradlab.operator_credentials import (
 from gradlab.operator_environment import load_repository_operator_environment
 from gradlab.r2_store import ObjectReadInterrupted, R2Bucket, RunStorageConfig
 from gradlab.policy_bundle import build_recipe_document, canonical_json_sha256
+from gradlab.provider_config import provider_num_envs
 from gradlab.recipe_documents import (
     compose_resolved_train_documents,
     prepare_checkpoint_eval_mode,
@@ -89,6 +90,7 @@ from gradlab.runtime_refs import (
     current_git_branch,
     runtime_release_from_args,
 )
+from gradlab.seeds import validate_training_seed
 from gradlab.tracking_config import DEFAULT_TRACKING, resolve_tracking
 from gradlab.wandb_utils import (
     canonical_wandb_environment,
@@ -371,7 +373,10 @@ def _operator_preflight(
 
                 mlflow_tunnel = getattr(environment_report, "mlflow_tunnel", None)
                 if (mlflow_tunnel is not None and mlflow_auth_mode(selected_tracking) == "network"
-                        and vault_selected() and os.environ.get(PROXY_ADDRESS) == "127.0.0.1:8283"):
+                        and vault_selected() and (
+                            os.environ.get(PROXY_ADDRESS) == "127.0.0.1:8283"
+                            or os.environ.get("GRADLAB_MLFLOW_NETWORK_PROBE") == "managed-ssh"
+                        )):
                     from gradlab.mlflow_access import probe_mlflow_network_route
 
                     probe_mlflow_network_route(mlflow_uri, mlflow_tunnel)
@@ -689,10 +694,12 @@ def _task_request(manifest: RunManifest, *, manifest_uri: str) -> TaskRequest:
     )
     if direct is not None:
         ref = secret_ref(manifest.attempt_id)
-        if direct != {"secret_ref": ref} or not manifest.compute.get("shared_training") or vault is not None:
-            raise ValueError("Invalid direct R2 shared Attempt")
+        if direct != {"secret_ref": ref} or vault is not None:
+            raise ValueError("Invalid direct R2 Attempt")
         plain_env.update(storage_metadata(os.environ))
         plain_env.update({MODE: DIRECT_R2, "GRADLAB_DIRECT_R2_ATTEMPT_ID": manifest.attempt_id})
+        if not manifest.compute.get("shared_training"):
+            plain_env["GRADLAB_DIRECT_R2_RUN_ID"] = manifest.run_id
         bindings = {CAPABILITY: ref}
         required = tuple(name for name in required if name not in STORAGE_SECRET_ENV)
     elif isinstance(vault, Mapping):
@@ -866,13 +873,15 @@ def _finish_launch_command(
 
 def cmd_launch(args: argparse.Namespace) -> int:
     from gradlab.dstack_backend import SharedTraining, validate_allocation_id
-    from gradlab.direct_r2_access import MODE as DIRECT_R2, check_duration, secret_ref
+    from gradlab.direct_r2_access import DELIVERY_MARGIN_SECONDS, MODE as DIRECT_R2, check_duration, secret_ref
     from gradlab.training_vault import WORKER_CAPABILITY, worker_context
 
     allocation = getattr(args, "stage_shared_allocation", None)
     direct_r2 = getattr(args, "worker_access", None) == DIRECT_R2
-    if direct_r2 and allocation is None:
-        raise ValueError("Direct R2 requires a shared local allocation")
+    if direct_r2 and (args.compute != "local" or not args.target):
+        raise ValueError("Direct R2 requires an explicit local target")
+    if direct_r2 and allocation is None and os.environ.get("GRADLAB_DIRECT_R2_DEDICATED") != "1":
+        raise ValueError("Dedicated direct R2 requires the approved Runvault operator")
     if direct_r2 and WORKER_CAPABILITY in os.environ:
         raise ValueError("Direct R2 requires an operator profile without delegated Vault worker sessions")
     shared_context = None
@@ -943,6 +952,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
     document = resolved_documents.effective
     checkpoint_eval_backend = str(document["train_config"]["checkpoint_eval_backend"])
     config = dict(document["train_config"])
+    validate_training_seed(seed, label="--seed", seed_span=provider_num_envs(config))
     if allocation is not None:
         if checkpoint_eval_backend == "modal":
             raise ValueError("Shared training requires local Checkpoint evaluation or none")
@@ -972,6 +982,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
     resources = DstackResources.from_manifest(preflight_report["compute"]["resources"])
     if allocation is not None and resources.gpu != "1":
         raise ValueError("Shared training requires one GPU")
+    if direct_r2 and resources.gpu != "1":
+        raise ValueError("Direct R2 training requires one GPU")
     selected_compute, selected_offer = dstack_backend.select_compute(
         compute,
         resources=resources,
@@ -979,6 +991,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
     duration = selected_compute.bounded_duration_seconds
     if direct_r2:
         check_duration(duration)
+        if allocation is None:
+            check_duration(duration + DELIVERY_MARGIN_SECONDS)
     vault_context = shared_context if allocation is not None else worker_context()
     if vault_context is not None and duration is None:
         raise OperatorConfigurationError(
@@ -989,7 +1003,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
     backend = config["training_backend"]
     if backend["id"] == "gradlab.distill":
         if direct_r2:
-            raise ValueError("Direct R2 shared training does not support distillation inputs")
+            raise ValueError("Direct R2 training does not support distillation inputs")
         if selected_compute.kind != "local":
             raise ValueError("distillation input mounts require explicit local compute")
         dataset = backend["config"].get("dataset")
@@ -1191,11 +1205,12 @@ def cmd_launch(args: argparse.Namespace) -> int:
     if vault_context is not None and args.json:
         print(json.dumps({"event": "vault_session_bound", "run_id": run_id, "attempt_id": attempt_id}), flush=True)
     manifest_uri = authority.control.uri(f"runs/{run_id}/manifest.json")
-    task = (
-        dstack_backend.submit(_task_request(manifest, manifest_uri=manifest_uri))
-        if allocation is None
-        else DstackTask(project=dstack_backend.project, name=dstack_task, status="staged")
-    )
+    if allocation is not None:
+        task = DstackTask(project=dstack_backend.project, name=dstack_task, status="staged")
+    elif direct_r2:
+        task = _submit_dedicated_direct_r2(manifest, manifest_uri, storage, authority, dstack_backend)
+    else:
+        task = dstack_backend.submit(_task_request(manifest, manifest_uri=manifest_uri))
     output = {
         "schema_version": 1,
         "run_id": run_id,
@@ -2100,6 +2115,24 @@ def _audit_training_run(
     return result
 
 
+def _scheduling_status(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Return only the finalization evidence consumed by the shared queue."""
+    result = {key: value[key] for key in (
+        "schema_version", "run_id", "attempt_id", "shared_allocation", "completed",
+        "attempt_finalized", "scientific_success",
+    )}
+    result["dstack"] = {key: value["dstack"].get(key) for key in (
+        "coordinator_id", "project", "task", "status", "terminal",
+    )}
+    terminal = value.get("attempt_terminal")
+    result["attempt_terminal"] = None if terminal is None else {
+        "run_id": terminal.get("run_id"), "attempt_id": terminal.get("attempt_id"),
+        "state": terminal.get("state"),
+        "drain": {"complete": (terminal.get("drain") or {}).get("complete")},
+    }
+    return result
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     exit_code = 0
     if getattr(args, "audit_training", False) and getattr(args, "submission_key", None):
@@ -2119,6 +2152,10 @@ def cmd_status(args: argparse.Namespace) -> int:
             raise ValueError("goal-slug and created-since require submission-key")
         root = repository_root()
         value = _status(root, args.run_id)
+        if (os.environ.get("GRADLAB_DIRECT_R2_SCHEDULING") == "1"
+                and args.json and not getattr(args, "audit_training", False)):
+            # Full histories can exceed the launcher's per-line output bound.
+            value = _scheduling_status(value)
         if getattr(args, "audit_training", False):
             _, authority = _storage(root)
             try:
@@ -2525,9 +2562,18 @@ def _manifest_only_submission(
         f"{prefix}/attempts/{manifest.attempt_id}/manifest.json",
         authority.coordinator_binding_key(manifest.run_id, manifest.attempt_id),
     }
-    unexpected_control_keys = sorted(
-        set(authority.control.iter_keys(prefix)) - allowed_control_keys
-    )
+    control_keys = set(authority.control.iter_keys(prefix))
+    if manifest.compute.get("direct_r2"):
+        # A scoped worker cannot read the global recipe catalog. Launch stages
+        # exactly one copy under the Run prefix before creating the manifests.
+        recipe_key = authority.scoped_recipe_document_key(run_id, manifest.recipe_sha256)
+        if recipe_key not in control_keys or (
+            hashlib.sha256(authority.control.get_bytes(recipe_key)).hexdigest()
+            != manifest.recipe_sha256
+        ):
+            raise RuntimeError("Missing or mismatched staged direct R2 recipe")
+        allowed_control_keys.add(recipe_key)
+    unexpected_control_keys = sorted(control_keys - allowed_control_keys)
     if unexpected_control_keys:
         raise RuntimeError(
             "run has control state beyond its manifests: " + ", ".join(unexpected_control_keys)
@@ -2541,6 +2587,43 @@ def _manifest_only_submission(
     if quiet_for < quiet_seconds:
         raise RuntimeError("manifest-only launch has not reached the 30-second quiescence interval")
     return manifest
+
+
+def _dedicated_submission_key(manifest: RunManifest) -> str:
+    return f"runs/{manifest.run_id}/attempts/{manifest.attempt_id}/direct-r2-submission.json"
+
+
+def _submit_dedicated_direct_r2(
+    manifest: RunManifest, manifest_uri: str, storage: RunStorageConfig,
+    authority: RunAuthority, backend: DstackBackend,
+) -> DstackTask:
+    from gradlab.direct_r2_access import DELIVERY_MARGIN_SECONDS, check_duration, issue, secret_ref
+
+    if (
+        manifest.compute.get("shared_training")
+        or backend.environment.get("GRADLAB_DIRECT_R2_SCHEDULING") != "1"
+        or backend.environment.get("GRADLAB_DIRECT_R2_DEDICATED") != "1"
+    ):
+        raise OperatorConfigurationError("Dedicated direct R2 submission requires the approved Runvault operator")
+    request = _task_request(manifest, manifest_uri=manifest_uri)
+    request.validate()
+    duration = request.compute.bounded_duration_seconds
+    check_duration(duration)
+    check_duration(duration + DELIVERY_MARGIN_SECONDS)
+    grant = issue(manifest, storage, duration)
+    # One claim per Attempt. A lost coordinator acknowledgement cannot cause
+    # a second apply, including from concurrent resume-submit callers.
+    authority.control.put_json(
+        _dedicated_submission_key(manifest),
+        {"task": request.task_name, "manifest_sha256": canonical_json_sha256(manifest.to_dict())},
+        create_only=True,
+    )
+    ref = secret_ref(manifest.attempt_id)
+    backend.environment[ref] = grant
+    try:
+        return backend.submit(request)
+    finally:
+        backend.environment.pop(ref, None)
 
 
 def cmd_submit_shared(args: argparse.Namespace) -> int:
@@ -2670,6 +2753,8 @@ def cmd_resume_submit(args: argparse.Namespace) -> int:
     manifest = _manifest_only_submission(authority, args.run_id)
     if manifest.compute.get("shared_training"):
         raise ValueError("Submit a staged shared Attempt through its allocation")
+    if os.environ.get("GRADLAB_DIRECT_R2_DEDICATED") == "1" and "direct_r2" not in manifest.compute:
+        raise ValueError("This operator can only resume a dedicated direct R2 submission")
     checkpoint_eval_backend = run_checkpoint_eval_backend(manifest)
     required = _required_operator_environment(checkpoint_eval_backend, manifest.tracking)
     missing = [name for name in required if not str(os.environ.get(name) or "").strip()]
@@ -2691,7 +2776,10 @@ def cmd_resume_submit(args: argparse.Namespace) -> int:
     if existing is not None:
         raise RuntimeError(f"dstack task already exists with status {existing.status}: {task_name}")
     manifest_uri = authority.control.uri(f"runs/{args.run_id}/manifest.json")
-    task = dstack_backend.submit(_task_request(manifest, manifest_uri=manifest_uri))
+    if manifest.compute.get("direct_r2"):
+        task = _submit_dedicated_direct_r2(manifest, manifest_uri, storage, authority, dstack_backend)
+    else:
+        task = dstack_backend.submit(_task_request(manifest, manifest_uri=manifest_uri))
     output = {
         "schema_version": 1,
         "run_id": manifest.run_id,
@@ -2748,8 +2836,14 @@ def cmd_retry(args: argparse.Namespace) -> int:
         raise RuntimeError("a scientifically successful run must not be retried")
     previous = _latest_attempt(state)
     previous_manifest = RunManifest.from_dict(previous)
-    if "direct_r2" in previous_manifest.compute:
-        raise ValueError("Retry of a direct R2 shared Attempt requires a new scoped admission workflow")
+    direct_r2 = "direct_r2" in previous_manifest.compute
+    dedicated = os.environ.get("GRADLAB_DIRECT_R2_DEDICATED") == "1"
+    if dedicated and not direct_r2:
+        raise ValueError("This operator can only retry dedicated direct R2 Attempts")
+    if direct_r2 and (previous_manifest.compute.get("shared_training") or not dedicated):
+        raise ValueError("Retry requires the approved dedicated direct R2 operator")
+    if direct_r2 and getattr(args, "repair_runtime", False):
+        raise ValueError("Direct R2 retry requires the original training image")
     attempt_terminal = _latest_attempt_terminal(state)
     dstack_backend, previous_binding = _dstack_backend_for_attempt(root, authority, previous)
     try:
@@ -2760,6 +2854,8 @@ def cmd_retry(args: argparse.Namespace) -> int:
     if expiry is not None and expiry > datetime.now(UTC):
         raise RuntimeError(f"the previous writer lease has not expired: {expiry.isoformat()}")
     if previous_task is None and attempt_terminal is None:
+        if direct_r2 and authority.control.get_json_optional(_dedicated_submission_key(previous_manifest)) is not None:
+            raise RuntimeError("Dedicated submission acknowledgement is uncertain; reconcile the Attempt")
         if previous_manifest.compute.get("shared_training") and authority.control.get_json_optional(
             f"shared-training/{previous_manifest.compute['dstack_task']}.json"
         ) is not None:
@@ -2818,7 +2914,14 @@ def cmd_retry(args: argparse.Namespace) -> int:
     from gradlab.training_vault import WORKER_CAPABILITY, worker_context
 
     vault_context = worker_context()
-    if vault_context is not None:
+    if direct_r2:
+        from gradlab.direct_r2_access import check_duration, secret_ref
+
+        check_duration(compute["selected"]["max_duration_seconds"])
+        if previous_task is not None:
+            dstack_backend.remove_direct_r2_secret(secret_ref(previous_manifest.attempt_id))
+        compute["direct_r2"] = {"secret_ref": secret_ref(attempt_id)}
+    elif vault_context is not None:
         compute["agent_vault"] = vault_context
         dstack_backend.environment[vault_context["secret_ref"]] = os.environ[WORKER_CAPABILITY]
         dstack_backend.sync_project_secrets((vault_context["secret_ref"],))
@@ -2937,12 +3040,16 @@ def cmd_retry(args: argparse.Namespace) -> int:
     if vault_context is not None:
         print(json.dumps({"event": "vault_session_bound", "run_id": args.run_id, "attempt_id": attempt_id}), flush=True)
     try:
-        task = dstack_backend.submit(task_request)
+        if direct_r2:
+            task = _submit_dedicated_direct_r2(manifest, manifest_uri, storage, authority, dstack_backend)
+        else:
+            task = dstack_backend.submit(task_request)
     except Exception:
-        try:
-            dstack_backend.status(task_name)
-        except KeyError:
-            _record_pre_submit_failure(authority, manifest)
+        if not direct_r2:
+            try:
+                dstack_backend.status(task_name)
+            except KeyError:
+                _record_pre_submit_failure(authority, manifest)
         raise
     print(
         json.dumps(

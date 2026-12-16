@@ -2,7 +2,7 @@
 import json
 import os
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -96,6 +96,44 @@ def test_training_dispatch_parses_evidence_operations(operation):
 def test_follow_requires_the_separate_long_lived_profile():
     with patch.dict(os.environ, {}, clear=True), pytest.raises(training_access.LaunchError):
         training_access.main(['experiment', 'follow', '--run', 'synthetic'])
+
+
+def test_follow_probe_checks_the_coordinator_and_storage_without_a_run(capsys):
+    with patch.dict(os.environ, {}, clear=True), pytest.raises(training_access.LaunchError):
+        training_access.main(["check-follow"])
+    with (
+        patch.dict(os.environ, {"GRADLAB_TRAINING_FOLLOW": "1"}, clear=True),
+        patch("gradlab.training_vault.validate_session"),
+        patch("gradlab.operator_environment.load_repository_operator_environment"),
+        patch("gradlab.r2_store.RunStorageConfig.from_env"),
+        patch("gradlab.r2_store.R2Bucket") as bucket_type,
+        patch.object(training_access, "_fleet_backend") as fleet_backend,
+    ):
+        backend = Mock(project="main")
+        fleet_backend.return_value = (None, backend)
+        backend._command.return_value.stdout = '{"runs":[]}'
+        bucket = bucket_type.return_value
+        bucket._s3_parts.return_value = ("fixture", "runs/")
+        training_access.main(["check-follow"])
+        backend._command.assert_called_once_with(
+            ["ps", "--project", "main", "--last", "1", "--json"], timeout=10,
+        )
+        client = bucket._s3_client.return_value
+        assert client.list_objects_v2.call_count == 3
+        assert all(call.kwargs == {"Bucket": "fixture", "Prefix": "runs/", "MaxKeys": 1}
+                   for call in client.list_objects_v2.call_args_list)
+    assert json.loads(capsys.readouterr().out)["read_only"] is True
+
+
+def test_study_profile_rejects_lifecycle_operations_before_authentication():
+    with (
+        patch.dict(os.environ, {"GRADLAB_TRAINING_STUDY_READ": "1"}, clear=True),
+        patch("gradlab.training_vault.validate_session") as validate,
+    ):
+        for operation in ("launch", "retry", "cancel", "status"):
+            with pytest.raises(training_access.LaunchError):
+                training_access.main(["experiment", operation])
+        validate.assert_not_called()
 
 
 def test_launch_keeps_json_admission_and_command_scoped_https_auth():

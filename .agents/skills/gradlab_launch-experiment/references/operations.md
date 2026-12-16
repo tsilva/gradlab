@@ -52,6 +52,13 @@ Modal deployment and ROM staging apply to the selected provider/evaluation
 mode. `--existing-runtime-only` prohibits building or deploying missing runtime
 assets. Report readiness failures instead of silently using older images.
 
+For a fresh, bounded single-GPU Run with direct R2 access, use the reviewed
+Runvault training launcher identified in the operator inventory. It selects
+the clean source and verified image receipt. Supply `--worker-access direct-r2`,
+an explicit local target and duration, and `--checkpoint-eval-backend none`.
+Reattach with the read-only follow profile. Retire the Attempt's coordinator
+credential after its task releases.
+
 Immediately report Run/Attempt IDs, dstack task, compute and bounds, source/image
 identity, resolved tracking/evaluation modes, `metrics_url` when available, and
 the public Run index. A missing URL is expected for local-only or pending service
