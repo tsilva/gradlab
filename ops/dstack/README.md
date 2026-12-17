@@ -119,3 +119,11 @@ policy.
 ## License
 
 [MIT License](../../LICENSE).
+
+## Production host bindings
+
+Keep control and cleanup in independent Infisical Production projects even
+when variable names match. Each file is a restricted runtime copy. Never
+substitute one token for the other. Follow the [host verification procedure](../mlflow/README.md#production-host-bindings)
+for the pinned owner-only delivery. Keep root service configuration owned
+by root and readable only by root.

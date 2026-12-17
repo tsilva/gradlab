@@ -130,3 +130,19 @@ immutable `manifest`, exact `service_run_id`, and hash-verified `events` from
 rebuilds latest-value ordering, checks integrity, and is idempotent. Restart the
 service and verify histories before releasing the lease. Retain the evidence,
 script output and snapshot receipt in the private operations record.
+
+## Production host bindings
+
+Infisical owns the separate tracking and recovery bindings. Keep the existing
+service files as restricted runtime copies. Keep inactive recovery credentials
+separate and leave disabled services disabled.
+
+For verification, the owner dispatches `host-bindings.yml` on current main
+after Python CI succeeds. Trusted administration temporarily grants the
+pinned reader Viewer access to the four registered Production sources and
+registers a short-lived host public key and challenge for that exact run.
+The private key stays in memory on the host. Verify the run and artifact
+digest, then decrypt once on the host and compare every binding in memory.
+Reject any difference. Remove the registration, ciphertext and temporary
+access on every exit. The workflow never restarts services or writes host
+files. Rotation and applying changed values require separate authorization.
