@@ -424,7 +424,13 @@ class TrainImageTests(unittest.TestCase):
         self.assertIn('"schema_version": 7', build)
         self.assertIn('"gpu_plan_sha256"', build)
         self.assertIn("workflow_call:", modal)
-        self.assertIn("name: gradlab-modal-eval-readiness", modal)
+        self.assertRegex(modal, r"tsilva/\.github/\.github/workflows/gradlab-modal\.yml@[a-f0-9]{40}")
+        self.assertIn("runtime_image_ref: ${{ inputs.runtime_image_ref }}", modal)
+        self.assertNotIn("MODAL_TOKEN_", modal)
+        self.assertNotIn("actions/checkout", modal)
+        check = Path(".github/workflows/verify-modal-access.yml").read_text(encoding="utf-8")
+        self.assertIn("verify_only: true", check)
+        self.assertIn(re.search(r"gradlab-modal.yml@[a-f0-9]{40}", modal).group(), check)
         self.assertIn("group: gradlab-modal-eval-${{ inputs.source_sha }}", modal)
         self.assertNotIn("group: ${{ github.workflow }}", modal)
 
@@ -436,7 +442,9 @@ class TrainImageTests(unittest.TestCase):
         self.assertIn("if: github.event_name == 'workflow_dispatch'", deploy)
         self.assertIn("protected_modal_apps_json:", workflow)
         self.assertIn("cleanup_authorized:", workflow)
-        self.assertIn("Retire unreferenced Modal evaluator apps", modal)
+        self.assertIn("cleanup_authorized: ${{ inputs.cleanup_authorized }}", modal)
+        self.assertNotIn("secrets: inherit", deploy)
+        self.assertIn("id-token: write", deploy)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+name: Verify Modal delivery access
+on: workflow_dispatch
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  check:
+    if: github.actor_id == '26742' && github.ref == 'refs/heads/main'
+    uses: tsilva/.github/.github/workflows/gradlab-modal.yml@606b78ae940219466ad23f09c5bfe411bd3ec6e7
+    with:
+      verify_only: true

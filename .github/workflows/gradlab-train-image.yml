@@ -322,6 +322,9 @@ jobs:
           path: gradlab-train-image.json
 
   deploy-modal-evaluator:
+    permissions:
+      contents: read
+      id-token: write
     if: github.event_name == 'workflow_dispatch'
     needs: build
     uses: ./.github/workflows/gradlab-modal-eval.yml
@@ -333,4 +336,3 @@ jobs:
       deploy_required: ${{ needs.build.outputs.deploy_required == 'true' }}
       protected_modal_apps_json: ${{ inputs.protected_modal_apps_json || '[]' }}
       cleanup_authorized: ${{ inputs.cleanup_authorized == true }}
-    secrets: inherit

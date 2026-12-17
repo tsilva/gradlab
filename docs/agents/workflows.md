@@ -164,3 +164,18 @@ YouTube, Modal or durable Publication.
 Run the domain tests with `pytest tests/test_huggingface_vault.py
 tests/test_publication_credentials.py tests/test_training_access.py
 tests/test_training_vault.py` in the existing locked development environment.
+
+## Modal delivery credentials
+
+The owner dispatch uses the pinned shared GradLab Modal workflow. The dedicated
+Infisical project `gradlab-modal-deploy` owns `MODAL_TOKEN_ID` and
+`MODAL_TOKEN_SECRET` in Production at the root. Only the trusted delivery
+job can read the pair. Do not copy it into repository secrets, build inputs,
+the evaluator image or readiness receipts. Dispatch **Verify Modal delivery
+access** from current main to confirm read access without deploying or
+starting a worker.
+
+The shared repository records normalized caller digests, the locked provider
+client, resource settings, worker entry points and lifecycle rules. Coordinate
+changes to these contracts and the caller files with a reviewed shared revision.
+The train image receipt still precedes the separate readiness receipt.
