@@ -44,6 +44,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: >-
+    gradlab-reports-validate-${{ github.event_name }}-${{ github.event_name == 'pull_request' &&
+    github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
   validate:
     runs-on: ubuntu-24.04
