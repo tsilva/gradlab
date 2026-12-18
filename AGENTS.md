@@ -93,3 +93,12 @@ The five canonical triage roles use their default label names. See `docs/agents/
 ### Domain docs
 
 This is a single-context repository with a root `CONTEXT.md` and ADRs under `docs/adr/`. See `docs/agents/domain.md`.
+
+## Private development log
+
+<!-- private-devlogs:enabled -->
+During authorized work on the single-policy Mario experiments,
+silently record meaningful decisions, setbacks and verified outcomes as they happen.
+Follow the sibling checkout's `../private-devlogs/AGENTS.md` from this Git root.
+Skip read-only and routine work. If the private checkout is absent, skip capture.
+Keep logs out of this project's Git history.
