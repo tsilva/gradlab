@@ -6,6 +6,13 @@
   <!-- repo-tagline:end -->
 </p>
 
+<p align="center">
+  <a href="https://github.com/tsilva/gradlab/actions/workflows/gradlab-python-checks.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/tsilva/gradlab/gradlab-python-checks.yml?branch=main&amp;label=CI" alt="Python regression checks status on main" /></a>
+  <a href="https://pypi.org/project/gradlab/"><img src="https://img.shields.io/pypi/v/gradlab?label=PyPI" alt="Latest gradlab version on PyPI" /></a>
+  <a href="https://github.com/tsilva/gradlab/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/Python-3.14-blue" alt="Python 3.14" /></a>
+  <a href="https://github.com/tsilva/gradlab/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT license" /></a>
+</p>
+
 GradLab is a Python CLI for reinforcement learning researchers. Train game agents
 from versioned goals and recipes, inspect their decisions in an interactive
 player, and share checkpoints with the evidence needed to compare results.
