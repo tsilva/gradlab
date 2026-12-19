@@ -84,3 +84,59 @@ def test_sil_skips_nonpositive_returns_and_only_updates_actor():
     assert policy.actor(torch.ones((1, 1)))[0, 1] > 0
     assert policy.critic.weight.detach().tolist() == [[0.0]]
     assert policy.critic.weight.grad is None
+
+
+def test_sil_preserves_context_alignment_across_lanes_pools_and_actor_updates():
+    class ContextPolicy(_Policy):
+        def predict_values(self, observations):
+            image = observations["observation"]
+            context = observations["context/x"]
+            assert image.dtype == torch.uint8 and context.dtype == torch.float32
+            torch.testing.assert_close(image.float(), context)
+            return self.critic(context)
+
+        def evaluate_actions(self, observations, actions):
+            context = observations["context/x"]
+            assert torch.equal((context[:, 0] > 4).long(), actions)
+            distribution = torch.distributions.Categorical(logits=self.actor(context))
+            return self.predict_values(observations), distribution.log_prob(actions), None
+
+    config = SilConfig(updates_per_rollout=2, batch_size=8, recent_capacity_transitions=4,
+                       success_capacity_transitions=4, max_episode_transitions=4)
+    replay = SilReplay(config, seed=18)
+    episodes = SilEpisodes(replay, n_envs=2, gamma=0.5)
+    for i in range(4):
+        pixels = np.array([[i + 1], [i + 5]], dtype=np.uint8)
+        observation = {"observation": pixels, "context/x": pixels.astype(np.float32)}
+        episodes.collect(observation, np.array([0, 1]), np.ones(2), np.ones(2, dtype=bool))
+    episodes.complete(lane=0, length=4, success=True)
+    episodes.complete(lane=1, length=4, success=False)
+    obs, actions, _ = replay.sample(8)
+    assert actions.tolist() == [1] * 4 + [0] * 4
+    np.testing.assert_array_equal(obs["observation"], obs["context/x"])
+    np.testing.assert_array_equal(obs["context/x"][:, 0] > 4, actions)
+    policy = ContextPolicy()
+    updater = SilUpdater(policy, list(policy.actor.parameters()), replay,
+                         device=torch.device("cpu"), max_grad_norm=0.5)
+    assert updater.update()["train/sil/updates"] == 2
+    assert torch.count_nonzero(policy.actor.weight) > 0
+    assert torch.count_nonzero(policy.critic.weight) == 0
+    assert policy.critic.weight.grad is None
+
+
+def test_context_sampling_matches_the_array_draws_and_preserves_return_order():
+    config = SilConfig(success_sample_fraction=0.25)
+    plain = SilReplay(config, seed=103)
+    contextual = SilReplay(config, seed=103)
+    for i, size in enumerate((7, 3, 5)):
+        values = np.arange(size, dtype=np.uint8) + i * 10
+        image = values.reshape(-1, 1, 1, 1)
+        context = {"observation": image, "context/value": values.astype(np.float32)[:, None]}
+        for replay, obs in ((plain, image), (contextual, context)):
+            replay.add(ReplayEpisode(obs, values % 3, values.astype(np.float32), i == 1))
+    expected, actions, returns = plain.sample(32)
+    actual, replay_actions, replay_returns = contextual.sample(32)
+    np.testing.assert_array_equal(actual["observation"], expected)
+    np.testing.assert_array_equal(actual["context/value"][:, 0], returns)
+    np.testing.assert_array_equal(replay_actions, actions)
+    np.testing.assert_array_equal(replay_returns, returns)

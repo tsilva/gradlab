@@ -35,8 +35,12 @@ the base optimizer update, before checkpointing. It weights each replay action
 by the positive difference between its stored discounted return and the current
 critic estimate. The separate SIL optimizer updates actor parameters. Use an
 independent actor and critic feature extractor with FP32, constant gamma, and
-`bootstrap_truncations: false`. The current integration accepts a single host
-observation array and a discrete policy action space. Exact training resume with
+`bootstrap_truncations: false`. SIL accepts a single host array or a flat
+dictionary of host arrays and requires a discrete policy action space.
+The Breakout TwoWalls `ppo_sil.yaml` screening recipe replays the pre-action
+image together with its ball, paddle and life inputs. An episode longer than
+the replay cap still contributes to PPO and increments `train/sil/dropped_episodes`.
+Exact training resume with
 SIL requires replay and optimizer restoration, so the backend rejects it.
 
 The block configures learning rate, attempted updates per rollout, minibatch

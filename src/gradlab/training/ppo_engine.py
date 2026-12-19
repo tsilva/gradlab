@@ -1184,8 +1184,9 @@ def run_gradlab_ppo(
         if sil_config is not None:
             from gradlab.training.sil import SilConfig, SilEpisodes, SilReplay, SilUpdater
 
-            if not isinstance(observations, np.ndarray):
-                raise ValueError("SIL currently requires a single host observation array")
+            fields = observations.values() if isinstance(observations, dict) else (observations,)
+            if not fields or not all(isinstance(field, np.ndarray) for field in fields):
+                raise ValueError("SIL requires a host array or a flat dictionary of host arrays")
             settings = SilConfig(**sil_config)
             replay = SilReplay(settings, seed=int(common_config["seed"]))
             sil_episodes = SilEpisodes(replay, n_envs=n_envs, gamma=float(model.gamma))
@@ -1268,7 +1269,8 @@ def run_gradlab_ppo(
                         model.policy,
                     )
                 )
-                sil_observations = observations.copy() if sil_episodes is not None else None
+                # The runtime may reuse both image and context buffers during step().
+                sil_observations = _tree_map(observations, np.copy) if sil_episodes is not None else None
                 batch_step = runtime.step(environment_actions)
                 if sil_episodes is not None:
                     sil_episodes.collect(sil_observations, environment_actions.reshape(-1), batch_step.rewards, sil_mask)

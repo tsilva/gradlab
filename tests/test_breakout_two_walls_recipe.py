@@ -19,8 +19,24 @@ def test_breakout_catalog_has_two_separate_goals():
     )
     assert [(item["goal_id"], item["title"], item["recipe_count"]) for item in page.items] == [
         ("FirstWall", "Clear the first Breakout wall", 3),
-        ("TwoWalls", "Clear both Breakout walls", 2),
+        ("TwoWalls", "Clear both Breakout walls", 3),
     ]
+
+
+def test_two_walls_sil_preserves_context_and_screening_contract():
+    def compose(name):
+        return compose_train_document(ROOT / "TwoWalls/_goal.yaml", ROOT / f"TwoWalls/recipes/{name}.yaml")
+
+    baseline = compose("ppo-screening")["train_config"]
+    train = compose("ppo_sil")["train_config"]
+    assert train["task"] == baseline["task"]
+    assert "ball_x" in train["task"]["model_inputs"]["context"]
+    assert train["policy_model"]["share_features_extractor"] is False
+    assert train["checkpoint_eval_backend"] == "none"
+    config = train["training_backend"]["config"]
+    assert config["sil"]["enabled"] and config["sil"].get("control_signal") is None
+    assert config["sil"]["updates_per_rollout"] == 16
+    assert config["gamma"] == 0.999 and not config["bootstrap_truncations"]
 
 
 def test_two_wall_goal_preserves_ppo_settings():

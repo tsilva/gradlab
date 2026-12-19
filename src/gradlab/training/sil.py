@@ -12,6 +12,39 @@ import numpy as np
 
 if TYPE_CHECKING:
     import torch
+    PolicyInput = torch.Tensor | dict[str, torch.Tensor]
+
+
+HostInput = np.ndarray | dict[str, np.ndarray]
+
+
+def _combine_inputs(inputs: Sequence[HostInput], combine) -> HostInput:
+    """Apply the same row operation to the image and every context field."""
+    first = inputs[0]
+    if isinstance(first, np.ndarray):
+        return combine(inputs)
+    if any(not isinstance(item, dict) or item.keys() != first.keys() for item in inputs):
+        raise ValueError("SIL observation fields changed during replay")
+    return {key: combine([item[key] for item in inputs]) for key in first}
+
+
+def _row(inputs: HostInput, index: int) -> HostInput:
+    if isinstance(inputs, np.ndarray):
+        return inputs[index]
+    return {key: value[index] for key, value in inputs.items()}
+
+
+def _policy_input(
+    observations: HostInput, device: torch.device, indices: np.ndarray | None = None,
+) -> PolicyInput:
+    import torch
+
+    def tensor(array: np.ndarray) -> torch.Tensor:
+        return torch.as_tensor(array if indices is None else array[indices], device=device)
+
+    if isinstance(observations, np.ndarray):
+        return tensor(observations)
+    return {key: tensor(value) for key, value in observations.items()}
 
 
 @dataclass(frozen=True)
@@ -86,7 +119,7 @@ def discounted_returns(rewards: Sequence[float], gamma: float) -> np.ndarray:
 
 @dataclass(frozen=True)
 class ReplayEpisode:
-    observations: np.ndarray
+    observations: HostInput
     actions: np.ndarray
     returns: np.ndarray
     success: bool
@@ -129,20 +162,34 @@ class SilReplay:
         while self.success_size > self.config.success_capacity_transitions:
             self.success_size -= len(self.successes.pop(int(self.rng.integers(1, len(self.successes)))))
 
-    def _sample(self, episodes: Sequence[ReplayEpisode], count: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def _sample(self, episodes: Sequence[ReplayEpisode], count: int) -> tuple[HostInput, np.ndarray, np.ndarray]:
         ends = np.cumsum([len(episode) for episode in episodes])
         locations = self.rng.integers(int(ends[-1]), size=count)
         groups = np.searchsorted(ends, locations, side="right")
         starts = np.concatenate(([0], ends[:-1]))
         offsets = locations - starts[groups]
         rows = [(episodes[group], offset) for group, offset in zip(groups, offsets, strict=True)]
+        if isinstance(episodes[0].observations, dict):
+            # Use the same episode and offset for each field. Vectorize context
+            # reads by episode instead of allocating a dict per candidate.
+            selections = [(g, np.flatnonzero(groups == g)) for g in np.unique(groups)]
+
+            def gather(arrays: Sequence[np.ndarray]) -> np.ndarray:
+                batch = np.empty((count, *arrays[0].shape[1:]), dtype=arrays[0].dtype)
+                for group, positions in selections:
+                    batch[positions] = arrays[group][offsets[positions]]
+                return batch
+
+            observations = _combine_inputs([episode.observations for episode in episodes], gather)
+        else:
+            observations = np.stack([episode.observations[offset] for episode, offset in rows])
         return (
-            np.stack([episode.observations[offset] for episode, offset in rows]),
+            observations,
             np.array([episode.actions[offset] for episode, offset in rows], dtype=np.int64),
             np.array([episode.returns[offset] for episode, offset in rows], dtype=np.float32),
         )
 
-    def sample(self, count: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def sample(self, count: int) -> tuple[HostInput, np.ndarray, np.ndarray]:
         success_count = int(count * self.config.success_sample_fraction) if self.successes else 0
         if success_count == 0:
             return self._sample(list(self.recent), count)
@@ -150,12 +197,16 @@ class SilReplay:
             return self._sample(self.successes, count)
         recent = self._sample(list(self.recent), count - success_count)
         success = self._sample(self.successes, success_count)
-        return tuple(np.concatenate((a, b)) for a, b in zip(recent, success, strict=True))
+        return (
+            _combine_inputs([recent[0], success[0]], np.concatenate),
+            np.concatenate((recent[1], success[1])),
+            np.concatenate((recent[2], success[2])),
+        )
 
 
 @dataclass
 class _Transition:
-    observation: np.ndarray
+    observation: HostInput
     action: int
     reward: float
     eligible: bool
@@ -171,7 +222,7 @@ class SilEpisodes:
         self.dropped_episodes = 0
 
     def collect(
-        self, observations: np.ndarray, actions: np.ndarray, rewards: np.ndarray, eligible: np.ndarray,
+        self, observations: HostInput, actions: np.ndarray, rewards: np.ndarray, eligible: np.ndarray,
     ) -> None:
         for lane, history in enumerate(self.lanes):
             if history is None:
@@ -180,7 +231,9 @@ class SilEpisodes:
                 self.lanes[lane] = None
                 self.dropped_episodes += 1
                 continue
-            history.append(_Transition(observations[lane], int(actions[lane]), float(rewards[lane]), bool(eligible[lane])))
+            history.append(_Transition(
+                _row(observations, lane), int(actions[lane]), float(rewards[lane]), bool(eligible[lane]),
+            ))
 
     def complete(self, *, lane: int, length: int, success: bool, discard: bool = False) -> None:
         history = self.lanes[lane]
@@ -194,7 +247,7 @@ class SilEpisodes:
             returns = discounted_returns([row.reward for row in history], self.gamma)
             selected = [row for row in history if row.eligible]
             self.replay.add(ReplayEpisode(
-                np.stack([row.observation for row in selected]),
+                _combine_inputs([row.observation for row in selected], np.stack),
                 np.array([row.action for row in selected], dtype=np.int64),
                 returns[eligible],
                 success,
@@ -202,10 +255,10 @@ class SilEpisodes:
 
 
 class SilPolicy(Protocol):
-    def predict_values(self, observations: torch.Tensor) -> torch.Tensor: ...
+    def predict_values(self, observations: PolicyInput) -> torch.Tensor: ...
 
     def evaluate_actions(
-        self, observations: torch.Tensor, actions: torch.Tensor,
+        self, observations: PolicyInput, actions: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]: ...
 
 
@@ -235,7 +288,7 @@ class SilUpdater:
         for _ in range(attempts):
             obs, actions, returns = replay.sample(min(config.candidate_pool_size, replay.size))
             with torch.no_grad():
-                values = self.policy.predict_values(torch.as_tensor(obs, device=self.device)).flatten()
+                values = self.policy.predict_values(_policy_input(obs, self.device)).flatten()
                 gap = (torch.as_tensor(returns, device=self.device) - values).clamp_min(0)
                 priorities = gap.cpu().numpy()
             if not np.isfinite(priorities).all():
@@ -245,11 +298,11 @@ class SilUpdater:
             if not positive.any():
                 continue
             indices = replay.rng.choice(
-                len(obs), size=config.batch_size, replace=True,
+                len(actions), size=config.batch_size, replace=True,
                 p=priorities.astype(np.float64) / priorities.sum(dtype=np.float64),
             )
             values, log_probs, _ = self.policy.evaluate_actions(
-                torch.as_tensor(obs[indices], device=self.device),
+                _policy_input(obs, self.device, indices),
                 torch.as_tensor(actions[indices], device=self.device),
             )
             gap = (torch.as_tensor(returns[indices], device=self.device) - values.detach().flatten()).clamp_min(0)

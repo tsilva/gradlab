@@ -1,0 +1,43 @@
+defaults:
+- ../../../../recipes/_presets/breakout-two-walls-ppo@_global_
+- ../../../../recipes/_presets/screening@_global_
+- _self_
+recipe_id: ppo_sil
+description: Screen actor-only self-imitation with Breakout images and ball, paddle and life inputs. Replay only this learner's own episodes.
+train:
+  timesteps: 8388608
+  checkpoint_freq: 0
+  checkpoint_steps: [2097152, 4194304, 6291456]
+  environment:
+    env_config:
+      n_envs: 16
+      env_args:
+        num_threads: 2
+  policy_model:
+    share_features_extractor: false
+  backend:
+    config:
+      execution_profile: sb3-parity
+      bootstrap_truncations: false
+      gae_lambda: 1.0
+      learning_rate: 0.0001
+      learning_rate_final: 0.0001
+      learning_rate_milestones: null
+      n_steps: 256
+      batch_size: 256
+      target_kl: 0.01
+      adam_eps: 1.0e-8
+      ent_coef_final: 0.0001
+      ent_coef_schedule_timesteps: 16777216
+      sil:
+        enabled: true
+        learning_rate: 0.0001
+        updates_per_rollout: 16
+        batch_size: 256
+        candidate_pool_size: 2048
+        recent_capacity_transitions: 32768
+        success_capacity_transitions: 32768
+        max_episode_transitions: 16384
+        success_capacity_episodes: 32
+        success_sample_fraction: 0.5
+        replay_seed: 73411
