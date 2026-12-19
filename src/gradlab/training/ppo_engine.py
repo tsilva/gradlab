@@ -1208,6 +1208,9 @@ def run_gradlab_ppo(
                 replay, device=device, max_grad_norm=float(model.max_grad_norm),
             )
             sil_mask = np.ones(n_envs, dtype=np.bool_)
+            if replay.focus:
+                for lane, info in enumerate(runtime.reset_infos):
+                    sil_episodes.reset_focus(lane, info)
             if settings.control_signal is not None:
                 sil_mask[:] = [info[settings.control_signal] == settings.control_value for info in runtime.reset_infos]
         _preflight_cuda_memory(
@@ -1273,7 +1276,10 @@ def run_gradlab_ppo(
                 sil_observations = _tree_map(observations, np.copy) if sil_episodes is not None else None
                 batch_step = runtime.step(environment_actions)
                 if sil_episodes is not None:
-                    sil_episodes.collect(sil_observations, environment_actions.reshape(-1), batch_step.rewards, sil_mask)
+                    sil_episodes.collect(
+                        sil_observations, environment_actions.reshape(-1), batch_step.rewards, sil_mask,
+                        transition_info=batch_step.transition_info,
+                    )
                 truncated_lanes: np.ndarray | None = None
                 terminal_values: torch.Tensor | None = None
                 if not device_resident and backend_config.get("bootstrap_truncations", True):
@@ -1340,6 +1346,9 @@ def run_gradlab_ppo(
                     if batch_step.control_boundaries is not None:
                         for lane in np.flatnonzero(batch_step.control_boundaries):
                             sil_episodes.complete(lane=int(lane), length=0, success=False, discard=True)
+                    if sil_episodes.replay.focus:
+                        for lane in np.flatnonzero(done_array):
+                            sil_episodes.reset_focus(int(lane), runtime.reset_infos[int(lane)])
                     if settings.control_signal is not None:
                         sil_mask[:] = batch_step.transition_info[settings.control_signal] == settings.control_value
                         for lane in np.flatnonzero(done_array):

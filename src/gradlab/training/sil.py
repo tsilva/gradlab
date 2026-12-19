@@ -48,6 +48,29 @@ def _policy_input(
 
 
 @dataclass(frozen=True)
+class SilFocus:
+    """Keep short pre-action windows that actually completed a stage."""
+
+    completed_signal: str
+    remaining_signal: str
+    stages: int
+    max_remaining: int
+    sample_fraction: float
+    window_steps: int = 512
+    windows_per_stage: int = 8
+
+    def __post_init__(self):
+        names = (self.completed_signal, self.remaining_signal)
+        if any(not isinstance(s, str) or not s.strip() for s in names) or names[0] == names[1]:
+            raise ValueError("SIL focus needs two distinct signal names")
+        for value in (self.stages, self.max_remaining, self.window_steps, self.windows_per_stage):
+            if type(value) is not int or value < 1:
+                raise ValueError("SIL focus sizes must be positive integers")
+        if type(self.sample_fraction) not in (int, float) or not 0 < self.sample_fraction < 1:
+            raise ValueError("SIL focus sample_fraction must be between zero and one, exclusive")
+
+
+@dataclass(frozen=True)
 class SilConfig:
     enabled: bool = False
     learning_rate: float = 1e-4
@@ -62,6 +85,7 @@ class SilConfig:
     replay_seed: int | None = None
     control_signal: str | None = None
     control_value: int | None = None
+    focus: dict[str, Any] | None = None
 
 
 def normalize_sil(value: Any, *, label: str) -> dict[str, Any] | None:
@@ -77,7 +101,8 @@ def normalize_sil(value: Any, *, label: str) -> dict[str, Any] | None:
         raise ValueError(f"{label}.enabled must be boolean")
     for field in fields(config):
         key = field.name
-        if key in {"enabled", "learning_rate", "success_sample_fraction", "replay_seed", "control_signal", "control_value"}:
+        if key in {"enabled", "learning_rate", "success_sample_fraction", "replay_seed",
+                   "control_signal", "control_value", "focus"}:
             continue
         item = getattr(config, key)
         if type(item) is not int or item <= 0:
@@ -104,6 +129,20 @@ def normalize_sil(value: Any, *, label: str) -> dict[str, Any] | None:
     ):
         raise ValueError(f"{label}.max_episode_transitions must fit both replay pools")
     normalized = asdict(config)
+    if config.focus is None:
+        # Preserve the resolved recipe and sampling stream of ordinary SIL.
+        normalized.pop("focus")
+    else:
+        try:
+            focus = SilFocus(**config.focus)
+        except TypeError as exc:
+            raise ValueError(f"{label}.focus requires a valid stage window configuration") from exc
+        if any(int(size * focus.sample_fraction) < focus.stages
+               for size in (config.batch_size, config.candidate_pool_size)):
+            raise ValueError(f"{label}.focus must allow at least one sample per stage")
+        if focus.stages * focus.windows_per_stage * focus.window_steps > config.recent_capacity_transitions:
+            raise ValueError(f"{label}.focus storage cannot exceed the recent pool budget")
+        normalized["focus"] = asdict(focus)
     normalized.update(learning_rate=float(rate), success_sample_fraction=float(fraction))
     return normalized if config.enabled else None
 
@@ -137,6 +176,11 @@ class SilReplay:
         self.size = 0
         self.success_size = 0
         self.successes_seen = 0
+        self.focus = SilFocus(**config.focus) if config.focus is not None else None
+        self.windows: list[deque[ReplayEpisode]] = (
+            [deque(maxlen=self.focus.windows_per_stage) for _ in range(self.focus.stages)]
+            if self.focus else []
+        )
 
     def add(self, episode: ReplayEpisode) -> None:
         if not len(episode):
@@ -203,6 +247,56 @@ class SilReplay:
             np.concatenate((recent[2], success[2])),
         )
 
+    def candidates(self, count: int):
+        """Origin zero is ordinary replay. Positive origins identify completed stages."""
+        active = [i for i, windows in enumerate(self.windows, 1) if windows]
+        reserved = int(count * self.focus.sample_fraction) if self.focus and active else 0
+        if reserved < len(active) or not reserved:
+            return (*self.sample(count), None)
+        parts = [self.sample(count - reserved)]
+        origins = np.zeros(count, dtype=np.int64)
+        start = count - reserved
+        for stage, size in _split_quota(active, reserved):
+            parts.append(self._sample(list(self.windows[stage - 1]), size))
+            origins[start:start + size] = stage
+            start += size
+        return (
+            _combine_inputs([part[0] for part in parts], np.concatenate),
+            np.concatenate([part[1] for part in parts]),
+            np.concatenate([part[2] for part in parts]),
+            origins,
+        )
+
+    def minibatch(self, priorities: np.ndarray, origins: np.ndarray | None) -> np.ndarray:
+        """Split positive-gap draws across populated stages without imitating failures."""
+        count = self.config.batch_size
+        if origins is None:
+            return self.rng.choice(
+                len(priorities), size=count, replace=True,
+                p=priorities.astype(np.float64) / priorities.sum(dtype=np.float64),
+            )
+        assert self.focus is not None
+        groups = np.unique(origins[priorities > 0]).tolist()
+        active = [g for g in groups if g]
+        reserved = int(count * self.focus.sample_fraction) if active else 0
+        if 0 not in groups:
+            reserved = count
+        quotas = [(0, count - reserved)] if count > reserved else []
+        if reserved:
+            quotas.extend(_split_quota(active, reserved))
+        chosen = []
+        for group, size in quotas:
+            positions = np.flatnonzero(origins == group)
+            weights = priorities[positions].astype(np.float64)
+            chosen.append(self.rng.choice(positions, size=size, replace=True, p=weights / weights.sum()))
+        return np.concatenate(chosen)
+
+
+def _split_quota(stages: list[int], count: int):
+    base, extra = divmod(count, len(stages))
+    for i, stage in enumerate(stages):
+        yield stage, base + int(i < extra)
+
 
 @dataclass
 class _Transition:
@@ -210,6 +304,7 @@ class _Transition:
     action: int
     reward: float
     eligible: bool
+    focus_stage: int = 0
 
 
 class SilEpisodes:
@@ -220,10 +315,19 @@ class SilEpisodes:
         self.gamma = gamma
         self.lanes: list[list[_Transition] | None] = [[] for _ in range(n_envs)]
         self.dropped_episodes = 0
+        self._progress: list[tuple[int, int] | None] = [None] * n_envs
+        self._clears: list[dict[int, int]] = [{} for _ in range(n_envs)]
+
+    def reset_focus(self, lane: int, info: Mapping[str, Any]) -> None:
+        focus = self.replay.focus
+        if focus:
+            self._progress[lane] = (int(info[focus.completed_signal]), int(info[focus.remaining_signal]))
 
     def collect(
         self, observations: HostInput, actions: np.ndarray, rewards: np.ndarray, eligible: np.ndarray,
+        *, transition_info: Mapping[str, Any] | None = None,
     ) -> None:
+        focus = self.replay.focus
         for lane, history in enumerate(self.lanes):
             if history is None:
                 continue
@@ -231,13 +335,30 @@ class SilEpisodes:
                 self.lanes[lane] = None
                 self.dropped_episodes += 1
                 continue
+            stage = 0
+            if focus:
+                before = self._progress[lane]
+                if before is None or transition_info is None:
+                    raise ValueError("SIL focus requires reset and transition signals")
+                completed, remaining = before
+                after = int(transition_info[focus.completed_signal][lane])
+                if 0 <= completed < focus.stages:
+                    if 1 <= remaining <= focus.max_remaining:
+                        stage = completed + 1
+                    if after == completed + 1:
+                        self._clears[lane][after] = len(history) + 1
+                self._progress[lane] = (after, int(transition_info[focus.remaining_signal][lane]))
             history.append(_Transition(
                 _row(observations, lane), int(actions[lane]), float(rewards[lane]), bool(eligible[lane]),
+                stage,
             ))
 
     def complete(self, *, lane: int, length: int, success: bool, discard: bool = False) -> None:
         history = self.lanes[lane]
         self.lanes[lane] = []
+        clears = self._clears[lane]
+        self._clears[lane] = {}
+        self._progress[lane] = None
         if history is None or discard:
             return
         if len(history) != length:
@@ -252,6 +373,22 @@ class SilEpisodes:
                 returns[eligible],
                 success,
             ))
+            focus = self.replay.focus
+            if focus:
+                for stage, stop in clears.items():
+                    # Preserve full episode returns, including play after this stage.
+                    indices = [
+                        i for i in range(max(0, stop - focus.window_steps), stop)
+                        if history[i].eligible and history[i].focus_stage == stage
+                    ]
+                    if indices:
+                        # Copy only the selected rows. Views would pin entire vector batches.
+                        self.replay.windows[stage - 1].append(ReplayEpisode(
+                            _combine_inputs([history[i].observation for i in indices], np.stack),
+                            np.array([history[i].action for i in indices], dtype=np.int64),
+                            returns[indices],
+                            success,
+                        ))
 
 
 class SilPolicy(Protocol):
@@ -285,8 +422,13 @@ class SilUpdater:
         eligible = []
         losses = []
         gaps = []
+        focus_candidates = []
+        focus_samples = []
+        final_samples = []
         for _ in range(attempts):
-            obs, actions, returns = replay.sample(min(config.candidate_pool_size, replay.size))
+            obs, actions, returns, origins = replay.candidates(min(config.candidate_pool_size, replay.size))
+            if replay.focus:
+                focus_candidates.append(float(np.mean(origins > 0)) if origins is not None else 0.0)
             with torch.no_grad():
                 values = self.policy.predict_values(_policy_input(obs, self.device)).flatten()
                 gap = (torch.as_tensor(returns, device=self.device) - values).clamp_min(0)
@@ -297,10 +439,11 @@ class SilUpdater:
             eligible.append(float(positive.mean()))
             if not positive.any():
                 continue
-            indices = replay.rng.choice(
-                len(actions), size=config.batch_size, replace=True,
-                p=priorities.astype(np.float64) / priorities.sum(dtype=np.float64),
-            )
+            indices = replay.minibatch(priorities, origins)
+            if replay.focus:
+                chosen = origins[indices] if origins is not None else np.zeros(len(indices), dtype=np.int64)
+                focus_samples.append(float(np.mean(chosen > 0)))
+                final_samples.append(float(np.mean(chosen == replay.focus.stages)))
             values, log_probs, _ = self.policy.evaluate_actions(
                 _policy_input(obs, self.device, indices),
                 torch.as_tensor(actions[indices], device=self.device),
@@ -324,6 +467,13 @@ class SilUpdater:
         }
         if eligible:
             metrics["train/sil/eligible_fraction"] = float(np.mean(eligible))
+        if replay.focus:
+            metrics["train/sil/focus_transitions"] = sum(len(w) for pool in replay.windows for w in pool)
+            if focus_candidates:
+                metrics["train/sil/focus_candidate_fraction"] = float(np.mean(focus_candidates))
+            if focus_samples:
+                metrics["train/sil/focus_sampled_fraction"] = float(np.mean(focus_samples))
+                metrics["train/sil/final_stage_sampled_fraction"] = float(np.mean(final_samples))
         if losses:
             metrics["train/sil/policy_loss"] = float(np.mean(losses))
             metrics["train/sil/positive_gap"] = float(np.mean(gaps))

@@ -140,3 +140,121 @@ def test_context_sampling_matches_the_array_draws_and_preserves_return_order():
     np.testing.assert_array_equal(actual["context/value"][:, 0], returns)
     np.testing.assert_array_equal(replay_actions, actions)
     np.testing.assert_array_equal(replay_returns, returns)
+
+
+def _focus(**overrides):
+    return dict({
+        "completed_signal": "walls_cleared", "remaining_signal": "bricks_remaining",
+        "max_remaining": 4, "stages": 2, "sample_fraction": 0.25,
+        "window_steps": 3, "windows_per_stage": 2,
+    }, **overrides)
+
+
+def test_stage_configuration_is_optional_bounded_and_round_trips():
+    from gradlab.training.sil import normalize_sil
+
+    ordinary = normalize_sil({"enabled": True}, label="sil")
+    assert "focus" not in ordinary
+    focused = normalize_sil({**ordinary, "focus": _focus()}, label="sil")
+    assert normalize_sil(focused, label="sil") == focused
+    for invalid in (
+        {}, 3, _focus(extra=1), _focus(max_remaining=False), _focus(window_steps=0),
+        _focus(completed_signal="bricks_remaining"), _focus(stages=-1),
+        _focus(sample_fraction=1), _focus(sample_fraction=float("nan")),
+        _focus(sample_fraction=0.00001), _focus(windows_per_stage=1000000),
+    ):
+        with pytest.raises(ValueError, match="focus"):
+            normalize_sil({**ordinary, "focus": invalid}, label="sil")
+
+
+def test_stage_windows_use_pre_action_signals_and_complete_returns_across_both_walls():
+    replay = SilReplay(SilConfig(focus=_focus()), seed=9)
+    episodes = SilEpisodes(replay, n_envs=2, gamma=0.5)
+    for lane in range(2):
+        episodes.reset_focus(lane, {"walls_cleared": 0, "bricks_remaining": 5})
+    for i, (cleared, remaining) in enumerate([(0, 4), (0, 3), (0, 2), (0, 1), (1, 108),
+                                               (1, 2), (1, 1), (2, 0)]):
+        a = np.array([[i], [i + 20]], dtype=np.uint8)
+        episodes.collect(
+            {"img": a, "ctx": a.astype(np.float32)}, np.array([i, i + 20]),
+            np.array([8 if i == 7 else 0, 1]), np.array([i != 3, True]),
+            transition_info={"walls_cleared": [cleared, 0], "bricks_remaining": [remaining, 1]},
+        )
+    # No partial trajectories, and a stalled second lane never enters the focus pool.
+    assert not any(replay.windows)
+    episodes.complete(lane=1, length=8, success=False)
+    assert not any(replay.windows)
+    episodes.complete(lane=0, length=8, success=True)
+    first, second = (pool[0] for pool in replay.windows)
+    assert first.actions.tolist() == [2, 4]
+    assert first.returns.tolist() == [0.25, 1.0]
+    assert second.actions.tolist() == [6, 7]
+    assert second.returns.tolist() == [4.0, 8.0]
+    obs, actions, returns, origins = replay.candidates(32)
+    assert np.bincount(origins).tolist() == [24, 4, 4]
+    np.testing.assert_array_equal(obs["img"][:, 0], actions)
+    np.testing.assert_array_equal(obs["ctx"][:, 0], actions)
+    assert set(actions[origins == 1]) <= {2, 4}
+    assert set(actions[origins == 2]) <= {6, 7}
+    for action, value in zip(actions[origins > 0], returns[origins > 0], strict=True):
+        assert value == 8 * 0.5 ** (7 - int(action))
+
+
+def test_stage_windows_are_bounded_and_ignore_discarded_or_overlong_episodes():
+    replay = SilReplay(SilConfig(focus=_focus(), max_episode_transitions=1), seed=12)
+    episodes = SilEpisodes(replay, n_envs=1, gamma=0.99)
+    for i in range(5):
+        episodes.reset_focus(0, {"walls_cleared": 0, "bricks_remaining": 1})
+        length = 2 if i == 4 else 1
+        for _ in range(length):
+            episodes.collect(
+                np.array([[i]]), np.array([i]), np.ones(1), np.array([True]),
+                transition_info={"walls_cleared": [1], "bricks_remaining": [108]},
+            )
+        episodes.complete(lane=0, length=length, success=False, discard=i == 3)
+    assert episodes.dropped_episodes == 1
+    assert [w.actions[0] for w in replay.windows[0]] == [1, 2]
+    assert not replay.windows[1] and not replay.successes
+    assert not any(w.success for w in replay.windows[0])
+    assert np.bincount(replay.candidates(8)[3]).tolist() == [6, 2]
+
+
+def test_stage_quota_survives_priority_sampling_only_for_positive_gaps():
+    replay = SilReplay(SilConfig(focus=_focus(), batch_size=16), seed=3)
+    origins = np.repeat([0, 1, 2], 3)
+    priorities = np.array([0, 1e5, 0, 0, 1e-4, 0, 0, 1, 0], dtype=np.float32)
+    draws = replay.minibatch(priorities, origins)
+    assert np.all(priorities[draws] > 0)
+    assert np.bincount(origins[draws]).tolist() == [12, 2, 2]
+    priorities[7] = 0
+    assert np.bincount(origins[replay.minibatch(priorities, origins)]).tolist() == [12, 4]
+    priorities[1] = 0
+    assert np.all(replay.minibatch(priorities, origins) == 4)
+    priorities[4], priorities[1] = 0, 2
+    assert np.all(replay.minibatch(priorities, origins) == 1)
+
+
+def test_focus_metrics_measure_actual_actor_draws_and_preserve_critic():
+    policy = _Policy()
+    replay = SilReplay(SilConfig(focus=_focus(), updates_per_rollout=2, batch_size=16), seed=17)
+    updater = SilUpdater(policy, list(policy.actor.parameters()), replay,
+                         device=torch.device("cpu"), max_grad_norm=0.5)
+    def episode(reward):
+        return ReplayEpisode(np.ones((16, 1), dtype=np.float32), np.ones(16, dtype=np.int64),
+                             np.full(16, reward, dtype=np.float32), False)
+    replay.add(episode(1))
+    assert updater.update()["train/sil/focus_sampled_fraction"] == 0
+    replay.windows[0].append(episode(1))
+    replay.windows[1].append(episode(-1))
+    stats = updater.update()
+    assert stats["train/sil/focus_candidate_fraction"] == 0.25
+    assert stats["train/sil/focus_sampled_fraction"] == 0.25
+    assert stats["train/sil/final_stage_sampled_fraction"] == 0
+    replay.windows[1].clear()
+    replay.windows[1].append(episode(1))
+    stats = updater.update()
+    assert stats["train/sil/focus_transitions"] == 32
+    assert stats["train/sil/final_stage_sampled_fraction"] == 0.125
+    assert torch.count_nonzero(policy.actor.weight) > 0
+    assert torch.count_nonzero(policy.critic.weight) == 0
+    assert policy.critic.weight.grad is None

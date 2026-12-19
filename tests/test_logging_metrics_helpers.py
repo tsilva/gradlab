@@ -265,7 +265,7 @@ class MetricsDocumentationTests(unittest.TestCase):
         separate = ("system/", "train/sil/", "diagnostic/")
         self.assertLessEqual(sum(not d.name.startswith(separate) for d in metric_names.METRIC_DEFINITIONS), 108)
         self.assertLessEqual(sum(not n.startswith(separate) for n in scalar_names), 97)
-        for prefix, limit in (("train/sil/", 9), ("diagnostic/", 14)):
+        for prefix, limit in (("train/sil/", 13), ("diagnostic/", 14)):
             self.assertLessEqual(sum(d.name.startswith(prefix) for d in metric_names.METRIC_DEFINITIONS), limit)
             self.assertLessEqual(sum(n.startswith(prefix) for n in scalar_names), limit)
         self.assertEqual(sum(n.startswith("system/") for n in scalar_names), 8)

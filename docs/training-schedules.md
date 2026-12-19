@@ -55,6 +55,46 @@ Level2-2's `ppo.yaml` also enables actor-only SIL.
 Training qualification does not establish Acceptance; see the
 [qualification report](../experiments/reports/smb-per-level-recipe-qualification.md).
 
+### Optional stage replay
+
+When finishing a stage is rare, set `train.backend.config.sil.focus` to
+reserve part of each actor replay minibatch for decisions near a stage
+completion. For example, the following setting targets the final four
+bricks of each Breakout wall.
+
+```yaml
+focus:
+  completed_signal: walls_cleared
+  remaining_signal: bricks_remaining
+  stages: 2
+  max_remaining: 4
+  window_steps: 512
+  windows_per_stage: 8
+  sample_fraction: 0.25
+```
+
+Use integer provider signals available on reset and every transition.
+The completed count starts at zero and increases by one per stage. For each
+increase, keep eligible decisions in the preceding window, including the
+finishing action, whose **pre-action** remaining count was between one
+and `max_remaining`. Windows enter replay only after the episode ends.
+They retain the full discounted returns, including subsequent stages.
+An earlier stage can contribute even when a later stage fails. Discarded and
+overlength episodes supply no windows. Each stage keeps its most recent
+nonempty windows. Extra storage is bounded by the product of `stages`,
+`window_steps`, and `windows_per_stage`, which must fit within the
+configured recent replay capacity. The ordinary pools keep their full sizes.
+
+The fraction reserves draws before and after the positive-gap filter.
+Divide those draws as evenly as possible among represented stages. Apply the
+usual recent and success mix to the other candidates. Without a usable
+window, sample ordinary replay. When only one source has positive gaps,
+it supplies the whole update. With none, skip the update. The
+[`train/sil/` metrics](../METRICS.md) distinguish stage candidates,
+actual stage draws and draws from the final stage. These count the source
+of each sample. Ordinary replay may independently contain the same actions.
+Omit `focus` to preserve the original sampling behavior.
+
 ```sh
 gradlab train SuperMarioBros-Nes-v0/Level1-3/ppo_sil --seed 4401 --no-wandb
 ```
