@@ -9,4 +9,4 @@ jobs:
     if: >-
       github.actor_id == '26742' && github.triggering_actor == 'tsilva' &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1'
-    uses: tsilva/.github/.github/workflows/gradlab-host.yml@5d9ae070b72e6bd4fa343ad1e0c3b68d33e68ee4
+    uses: tsilva/.github/.github/workflows/gradlab-host.yml@0fe5660cbfb9aa3b9f701ea30fbdc08b6e043416
