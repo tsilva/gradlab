@@ -204,7 +204,7 @@ jobs:
           path: dist
 
       - name: Create GitHub release
-        uses: tsilva/.github/.github/actions/publish-github-package-release@93cab7efea04fde6255dc4df846cd46f9c6b0ccd
+        uses: tsilva/.github/.github/actions/publish-github-package-release@0fe5660cbfb9aa3b9f701ea30fbdc08b6e043416
         with:
           tag: ${{ github.ref_name }}
           asset-directory: dist
