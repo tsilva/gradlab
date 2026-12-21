@@ -77,7 +77,7 @@ concurrency:
 
 jobs:
   deploy:
-    uses: tsilva/.github/.github/workflows/gradlab-modal.yml@606b78ae940219466ad23f09c5bfe411bd3ec6e7
+    uses: tsilva/.github/.github/workflows/gradlab-modal.yml@0fe5660cbfb9aa3b9f701ea30fbdc08b6e043416
     with:
       runtime_image_ref: ${{ inputs.runtime_image_ref }}
       source_sha: ${{ inputs.source_sha }}
