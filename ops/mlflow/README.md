@@ -1,8 +1,8 @@
 # MLflow pilot
 
-This template prepares a single-host, version-pinned MLflow 3.17.2 service. It does not enroll a compute fleet or authorize a live training campaign. Hostnames, credentials, endpoints, capacity, and enrollment evidence belong in the operator-local inventory.
+This template prepares a single-host, version-pinned MLflow 3.18.0 service. It does not enroll a compute fleet or authorize a live training campaign. Hostnames, credentials, endpoints, capacity, and enrollment evidence belong in the operator-local inventory.
 
-MLflow 3.17.2 is pinned exactly and follows the same 24-hour release-age
+MLflow 3.18.0 is pinned exactly and follows the same 24-hour release-age
 window as every other package, with no per-package exceptions. Updating these files does not upgrade a running
 operator service; use a separately authorized service-maintenance procedure.
 

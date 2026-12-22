@@ -28,7 +28,7 @@ dependencies = [
     "tensorboard>=2.16,<3",
     "wandb>=0.18,<0.23",
     "wandb-workspaces>=0.4,<0.5",
-    "mlflow-skinny==3.17.2",
+    "mlflow-skinny==3.18.0",
     "boto3>=1.34,<2",
     "certifi>=2026.10.19",
     "pyyaml>=6,<7",
@@ -121,8 +121,9 @@ constraint-dependencies = [
     "gitpython>=3.2.1",
     "h2>=4.4.1",
     "setuptools>=84.1.0",
-    "filelock>=4.2.1,<5",
-    "opentelemetry-api>=1.45.1,<2",
+    "filelock>=4.4.1,<5",
+    "docutils>=0.23.1",
+    "opentelemetry-api>=1.45.2,<2",
     "multidict>=6.9.1",
     "werkzeug>=3.1.9",
     "urllib3>=2.8.0",
@@ -138,13 +139,13 @@ testpaths = ["tests"]
 
 [dependency-groups]
 mlflow-server = [
-    "mlflow[auth]==3.17.2",
+    "mlflow[auth]==3.18.0",
     "boto3>=1.34,<2",
 ]
 dev = [
     "pytest>=9.0.3,<10",
     "ruff>=0.15,<0.16",
-    "mlflow==3.17.2",
+    "mlflow==3.18.0",
 ]
 release = [
     "twine>=7,<8",
@@ -178,7 +179,7 @@ train-runtime = [
     "rich>=15,<16",
     "tqdm>=4.67,<5",
     "wandb>=0.18,<0.23",
-    "mlflow-skinny==3.17.2",
+    "mlflow-skinny==3.18.0",
     "boto3>=1.34,<2",
     "certifi>=2026.10.19",
     "pyyaml>=6,<7",
