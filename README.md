@@ -25,7 +25,7 @@ credentials, ROM, or tracking service. GradLab uses Python 3.14, which uv can
 install automatically.
 
 ```bash
-uvx gradlab@0.2.8 train gradlab__bandit/ppo
+uvx gradlab@0.2.9 train gradlab__bandit/ppo
 ```
 
 A completed run saves a playable policy under `~/.config/gradlab/runs/`.
