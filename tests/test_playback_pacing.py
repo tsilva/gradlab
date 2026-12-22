@@ -44,16 +44,9 @@ def test_policy_loop_does_not_wait_for_display_clock():
 
 
 def test_presentation_pacing_preserves_history_and_forces_final_frame():
-    runner = object.__new__(WebPlaybackRunner)
-    runner.target_fps = 30.0
-    runner._next_presentation_at = 0.0
-    runner.processing_features = {"history", "game"}
+    runner, transition = presentation_runner()
+    runner.processing_features.add("history")
     runner.history = deque()
-    runner.encoder = Mock()
-    runner._snapshot_payload = Mock(return_value={})
-    runner._snapshot_lock = threading.Lock()
-    runner._snapshot_updates = deque()
-    transition = SimpleNamespace(sequence=1, boundary=False, after_frame=object(), before_frames=())
     with patch("gradlab.play_engine.time.perf_counter", return_value=1.0), patch(
         "gradlab.play_engine.history_point_payload", side_effect=lambda current: current
     ):
@@ -72,11 +65,13 @@ def presentation_runner():
     runner.target_fps = 30.0
     runner._next_presentation_at = 0.0
     runner.processing_features = {"game"}
+    runner._diagnostic_lock = threading.RLock()
+    runner._ppo_episode = None
     runner.encoder = Mock()
     runner._snapshot_payload = Mock(return_value={})
     runner._snapshot_lock = threading.Lock()
     runner._snapshot_updates = deque()
-    transition = SimpleNamespace(sequence=1, after_frame=object(), before_frames=())
+    transition = SimpleNamespace(sequence=1, step=1, boundary=False, after_frame=object(), before_frames=())
     return runner, transition
 
 
