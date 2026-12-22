@@ -48,7 +48,22 @@
   .attention { color:var(--warn); }
   .absent { color:var(--muted); }
   tbody tr:hover { background:var(--panel); }
+  td.links { font-size:.85rem; }
   td.links a+a { margin-inline-start:.9rem; }
+  .play-controls { display:block; font-size:.85rem; }
+  .play-actions { display:flex; align-items:center; gap:.75rem; margin-bottom:.3rem; }
+  .launch { padding:.28rem .6rem; border:1px solid var(--link); border-radius:.35rem;
+    text-decoration:none; font-weight:650; }
+  .launch:hover { color:var(--page); background:var(--link); }
+  .launch span { font-size:.75em; margin-right:.2rem; }
+  .copy { padding:.35rem 0; background:none; border:none; font:inherit; cursor:pointer;
+    color:var(--link); text-decoration:underline; text-underline-offset:.18em; }
+  .copy:hover { text-decoration-thickness:2px; }
+  .manual-copy { display:block; width:100%; margin-top:.4rem; padding:.45rem;
+    border:1px solid var(--link); border-radius:.25rem; color:var(--ink); background:var(--screen); }
+  .setup { color:var(--muted); font-size:.9rem; margin:0 0 1rem; }
+  .setup summary { color:var(--link); cursor:pointer; width:fit-content; }
+  .setup code { color:var(--ink); }
   #playlist { margin-bottom:2rem; padding:1rem; background:var(--panel);
     border:1px solid var(--line); border-radius:.6rem; text-align:center; }
   .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
@@ -100,6 +115,12 @@
   <p id="replay-position" aria-hidden="true"></p>
   <p id="replay-message" role="status"></p>
 </section>
+<details class="setup">
+  <summary>Set up Play in GradLab</summary>
+  <p>On macOS or Linux, run <code>gradlab play --register-links</code> once from your installed
+    GradLab environment. Allow your browser to open GradLab when prompted.
+    If the Player doesn't open, use <strong>Copy command</strong> and paste it into a terminal.</p>
+</details>
 <div class="table-wrap" role="region" aria-label="Results" tabindex="0">
   <p id="results-method" class="visually-hidden">$methods</p>
   <table aria-describedby="results-method">
@@ -116,6 +137,36 @@
   </table>
 </div>
 </main>
+<script id="copy-command">
+  const copyTimers = new WeakMap();
+  document.addEventListener("click", async event => {
+    const button = event.target.closest("button.copy");
+    if (!button || button.disabled) return;
+    const controls = button.closest(".play-controls");
+    const status = controls.querySelector('[role="status"]');
+    clearTimeout(copyTimers.get(button));
+    controls.querySelector(".manual-copy")?.remove();
+    status.textContent = "";
+    button.disabled = true;
+    try {
+      await navigator.clipboard.writeText(button.dataset.command);
+      status.textContent = "Copied!";
+      copyTimers.set(button, setTimeout(() => { status.textContent = ""; }, 2500));
+    } catch {
+      status.textContent = "Copy manually";
+      const input = document.createElement("input");
+      input.className = "manual-copy";
+      input.readOnly = true;
+      input.value = button.dataset.command;
+      input.setAttribute("aria-label", "GradLab playback command");
+      controls.append(input);
+      input.focus();
+      input.select();
+    } finally {
+      button.disabled = false;
+    }
+  });
+</script>
 <script>
   const replays = Array.from(document.querySelectorAll("tbody tr[data-replay-url]"), row => ({
     label: row.dataset.replayLabel,

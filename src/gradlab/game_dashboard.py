@@ -12,6 +12,29 @@ from urllib.parse import urlsplit
 
 ASSET = Path(__file__).with_name("templates") / "game_dashboard.html"
 ABSENT = '<td class="absent" aria-label="Unavailable">—</td>'
+_SLUG = r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,94}[A-Za-z0-9_])?"
+
+
+def playback_ref(url: str) -> str:
+    """Keep the OS handler and the offline renderer on the same narrow URL grammar."""
+    match = re.fullmatch(rf"gradlab://play/({_SLUG}/{_SLUG})/([a-f0-9]{{40}})", url)
+    if not match or ".." in url or "--" in url:
+        raise ValueError("Expected a GradLab dashboard link with a repository and full commit")
+    repo, revision = match.groups()
+    return f"hf://{repo}@{revision}"
+
+
+def playback_actions(model_repo: str, revision: str, label: str) -> str:
+    url = f"gradlab://play/{model_repo}/{revision}"
+    command = f"gradlab play {playback_ref(url)}"
+    return (
+        '<span class="play-controls"><span class="play-actions">'
+        f'<a class="launch" href="{url}" aria-label="Play in GradLab for {escape(label)}">'
+        '<span aria-hidden="true">▶</span> Play in GradLab</a>'
+        f'<button type="button" class="copy" data-command="{command}" '
+        f'aria-label="Copy command for {escape(label)}">Copy command</button>'
+        '</span><span role="status"></span></span>'
+    )
 
 
 def check_fields(value, required, optional=()):
@@ -107,6 +130,7 @@ def render_row(stage, show_solved, show_clear_steps):
         raise ValueError("Public evidence must identify its published model")
     links = []
     if model:
+        links.append(playback_actions(model_repo, revision, label))
         card = f"https://huggingface.co/{model_repo}/blob/{revision}/README.md"
         links.append(linked("Model card", card, f"Model card for {label}"))
     if current_recipe:

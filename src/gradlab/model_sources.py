@@ -435,6 +435,8 @@ def download_huggingface_model_source(
         )
         if not immutable_revision:
             raise ValueError("model repository did not return an immutable commit SHA")
+        if re.fullmatch(r"[a-f0-9]{40}", requested_revision) and immutable_revision != requested_revision:
+            raise ValueError("model repository returned a different commit than the pinned revision")
         repo_files = set(
             api.list_repo_files(
                 repo_id=repo_id,

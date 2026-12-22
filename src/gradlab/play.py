@@ -11,6 +11,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     argv_list = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv_list)
+    if args.register_links:
+        if argv_list != ["--register-links"]:
+            parser.error("--register-links must be used alone")
+        from subprocess import CalledProcessError
+        from gradlab.player_links import register_links
+
+        try:
+            launcher = register_links()
+        except (OSError, ValueError, CalledProcessError) as exc:
+            parser.error(f"Could not register GradLab links: {exc}")
+        print(f"Registered gradlab:// links with {launcher}")
+        return 0
 
     from concurrent.futures import ThreadPoolExecutor
     from gradlab.catalog_errors import CatalogError, CatalogIntegrityError, CatalogUnavailable

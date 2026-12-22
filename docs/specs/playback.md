@@ -10,6 +10,7 @@ The stop-condition editor belongs as the final section of the existing Playback 
 
 ## Discovery
 
+- Game dashboards must offer **Play in GradLab** and **Copy command** for each published Checkpoint. Both paths must open that row's immutable model revision in the desktop Player, paused. The command must remain available when desktop links or clipboard access are unavailable.
 - `gradlab play --latest` must open the highest-step published Checkpoint from the newest Run by creation time that has a published Checkpoint directly in the player, paused; skip Runs without published Checkpoints and report when none are available.
 - Discovery must provide a searchable Environment → Research Goal → Goal Revision or Goal Variant → Run → public Checkpoint flow.
 - Discovery must preserve browser history for each navigable screen; selecting a Run from a Goal Revision or Goal Variant must open its public Checkpoints directly without an intermediate Run-selection screen or route.

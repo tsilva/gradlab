@@ -12,6 +12,30 @@ gradlab play
 newest run with a published checkpoint. It opens paused. Select **Play** to start
 inference.
 
+## Open a checkpoint from a dashboard
+
+On macOS or Linux, register a persistent GradLab installation once for your
+user account. Linux requires `xdg-utils` and a desktop session.
+
+```bash
+gradlab play --register-links
+```
+
+Choose **Play in GradLab** beside a published checkpoint and allow the browser
+to open GradLab. The Player loads the exact Hugging Face commit shown on that
+row and starts paused. Usual game prerequisites still apply, including a
+[local ROM for NES games](../experiments/README.md).
+
+**Copy command** works independently of registration. Paste the command into
+a terminal with GradLab installed. If the browser blocks clipboard access,
+the dashboard selects the command for you to copy manually.
+
+The launcher uses the Python environment that registered it. Repeat registration
+after moving or replacing that environment. No background service is needed.
+Only open links from publishers you trust. Any website can offer a
+`gradlab://play/<owner>/<model>/<commit>` link. The handler accepts only
+a repository and a full commit ID and uses the normal Player bundle checks.
+
 ## Desktop and browser
 
 The player serves compiled assets and prints its loopback URL. The installed

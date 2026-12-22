@@ -105,6 +105,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_play_source_args(parser)
     parser.add_argument(
+        "--register-links",
+        action="store_true",
+        help="Register this installation for gradlab:// dashboard links on macOS or Linux and exit.",
+    )
+    parser.add_argument(
         "--episodes", type=int, default=0, help="Number of episodes; use 0 to run forever"
     )
     parser.add_argument(
